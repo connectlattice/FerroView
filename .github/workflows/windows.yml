@@ -1,0 +1,2 @@
+cd /d "%USERPROFILE%\Downloads"
+for /f "delims=" %f in ('dir /s /b windows.yml') do clip < "%f"

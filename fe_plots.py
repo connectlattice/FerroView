@@ -1,0 +1,551 @@
+"""Drawing functions shared by the screen and by the exported figures."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field as _field
+
+import matplotlib
+import numpy as np
+from matplotlib import font_manager
+from matplotlib.figure import Figure
+from matplotlib.font_manager import FontProperties
+from matplotlib.textpath import TextPath
+from matplotlib.ticker import AutoMinorLocator, LogLocator, MaxNLocator, MultipleLocator
+
+from fe_colors import PALETTES, curve_colors
+from fe_core import CV_QUANTITIES, ENDURANCE, pulse_train, pulse_vs_time
+
+BLUE, RED, INK = "#1F5FA8", "#C4401F", "#1E2329"
+PULSE, GAP = "#EEF0F3", "#E3D8EA"      # shading in the pulse trains
+
+_installed = {f.name for f in font_manager.fontManager.ttflist}
+matplotlib.rcParams["font.family"] = "sans-serif"
+matplotlib.rcParams["font.sans-serif"] = [
+    f for f in ("Arial", "Helvetica", "Liberation Sans", "DejaVu Sans") if f in _installed]
+matplotlib.rcParams["mathtext.default"] = "regular"
+matplotlib.rcParams["axes.unicode_minus"] = True
+matplotlib.rcParams["svg.fonttype"] = "none"   # text stays editable
+matplotlib.rcParams["pdf.fonttype"] = 42
+
+LAB_E, LAB_P, LAB_J = "E (MV/cm)", "P (µC/cm²)", "J (A/cm²)"
+
+
+@dataclass
+class Axis:
+    """User settings of one axis, in base units (s, V, A, MV/cm ...). None = automatic."""
+    lo: float | None = None
+    hi: float | None = None
+    step: float | None = None
+    minor: int = 0             # minor ticks between two major ticks
+    alt: bool = False          # the other scale: log for J, linear for cycles
+
+
+@dataclass
+class Style:
+    """Defaults for exported figures."""
+    width_mm: float = 80
+    height_mm: float = 60
+    label_pt: float = 18
+    tick_pt: float = 12
+    frame_lw: float = 2
+    line_lw: float = 1.5
+    dpi: int = 600
+    fmt: str = "tiff"
+    p_color: str = BLUE       # polarization
+    j_color: str = RED        # current
+    a_color: str = RED        # P (or N) pulse in the pulse comparison
+    b_color: str = BLUE       # U (or D) pulse
+    tan_log: bool = False     # tan δ on a log scale
+    cv_x: str = "V"           # C-V plots against "V" or "E"
+    axes: dict = _field(default_factory=dict)      # axis name: Axis
+
+    @property
+    def size_in(self):
+        return self.width_mm / 25.4, self.height_mm / 25.4
+
+
+SCREEN = Style(label_pt=12, tick_pt=10, frame_lw=1.2, line_lw=1.6)
+SCREEN_MID = Style(label_pt=11, tick_pt=9.5, frame_lw=1.1, line_lw=1.4)
+SCREEN_SMALL = Style(label_pt=9, tick_pt=8, frame_lw=1.0, line_lw=1.2)
+
+
+def _dress(ax, st: Style, xlabel, ylabel, ycolor=INK, nx=5, ny=5):
+    for sp in ax.spines.values():
+        sp.set_linewidth(st.frame_lw)
+        sp.set_color(INK)
+    ax.tick_params(labelsize=st.tick_pt, width=st.frame_lw * 0.75, length=max(3, st.tick_pt * 0.35),
+                   direction="in", color=INK)
+    ax.tick_params(axis="y", labelcolor=ycolor)
+    ax.set_axisbelow(False)          # ticks stay visible on shaded areas
+    ax.set_xlabel(xlabel, fontsize=st.label_pt, color=INK, labelpad=2)
+    ax.set_ylabel(ylabel, fontsize=st.label_pt, color=ycolor, labelpad=2)
+    ax.xaxis.set_major_locator(MaxNLocator(nx, steps=[1, 2, 2.5, 5, 10]))
+    ax.yaxis.set_major_locator(MaxNLocator(ny, steps=[1, 2, 2.5, 5, 10]))
+
+
+def _symmetric(ax, *arrays, axis="y", pad=1.12):
+    m = max((abs(a).max() for a in arrays if a.size), default=1) * pad or 1
+    (ax.set_ylim if axis == "y" else ax.set_xlim)(-m, m)
+
+
+def _apply(ax, which, name, unit, st: Style, factor=1.0):
+    """Range, increment and minor ticks chosen by the user. factor: base unit to shown unit."""
+    # remembered, so the axis window can show and read the current range
+    ax.fv_axes = {**getattr(ax, "fv_axes", {}), which: (name, unit, factor)}
+    a = st.axes.get(name)
+    if not a:
+        return
+    get, put = (ax.get_xlim, ax.set_xlim) if which == "x" else (ax.get_ylim, ax.set_ylim)
+    lo, hi = get()
+    lo = a.lo * factor if a.lo is not None else lo
+    hi = a.hi * factor if a.hi is not None else hi
+    log = (ax.get_xscale() if which == "x" else ax.get_yscale()) == "log"
+    if lo < hi and not (log and lo <= 0):
+        put(lo, hi)
+    axis = ax.xaxis if which == "x" else ax.yaxis
+    if log:
+        return
+    lo, hi = get()
+    if a.step and (hi - lo) / (a.step * factor) <= 100:
+        axis.set_major_locator(MultipleLocator(a.step * factor))
+    if a.minor:
+        axis.set_minor_locator(AutoMinorLocator(a.minor + 1))
+        ax.tick_params(axis=which, which="minor", direction="in", width=st.frame_lw * 0.6,
+                       length=max(2, st.tick_pt * 0.2), color=INK)
+
+
+def _is_log(st, name):
+    return bool(st.axes.get(name) and st.axes[name].alt)
+
+
+def _log_range(ax, st, *arrays):
+    """Switch to a log axis with a range that is not ruled by noise near zero."""
+    y = np.abs(np.concatenate([a for a in arrays if a.size]))
+    y = y[y > 0]
+    ax.set_yscale("log")
+    if y.size:
+        top = y.max()
+        ax.set_ylim(max(np.percentile(y, 2) / 2, top * 1e-6), top * 2)
+    ax.tick_params(axis="y", which="both", direction="in", color=INK)
+    ax.tick_params(axis="y", which="major", width=st.frame_lw * 0.75, length=max(3, st.tick_pt * 0.35),
+                   labelsize=st.tick_pt)
+    ax.tick_params(axis="y", which="minor", width=st.frame_lw * 0.5, length=max(2, st.tick_pt * 0.2))
+
+
+def draw_loop(ax, r, st: Style, show="both", markers=False):
+    """P-E and/or J-E of one measurement. Both zeros sit at the same height."""
+    mk = dict(marker="o", markersize=st.line_lw * 2, markevery=max(1, r.E_pos.size // 40)) if markers else {}
+    compact = st.width_mm < 120 and st.label_pt > 14
+    n = 3 if compact else 5
+
+    log = _is_log(st, "J")
+    lab_j = "|J| (A/cm²)" if log else LAB_J
+
+    def plot(a, y1, y2, color):
+        a.plot(r.E_pos, y1, color=color, lw=st.line_lw, **mk)
+        a.plot(r.E_neg, y2, color=color, lw=st.line_lw, **mk)
+        _symmetric(a, y1, y2)
+
+    def current(a, xlabel, color):
+        if log:
+            plot(a, np.abs(r.J_pos), np.abs(r.J_neg), st.j_color)
+        else:
+            plot(a, r.J_pos, r.J_neg, st.j_color)
+        _dress(a, st, xlabel, lab_j, color, nx=n + 1, ny=n + 1)
+        if log:
+            _log_range(a, st, r.J_pos, r.J_neg)
+        _apply(a, "y", "J", "A/cm²", st)
+
+    if show == "J":
+        current(ax, LAB_E, INK)
+    else:
+        plot(ax, r.P_pos, r.P_neg, st.p_color)
+        _dress(ax, st, LAB_E, LAB_P, st.p_color if show == "both" else INK, nx=n + 1, ny=n + 1)
+        _apply(ax, "y", "P", "µC/cm²", st)
+        if show == "both":
+            ax2 = ax.twinx()
+            current(ax2, "", st.j_color)
+            ax2.yaxis.set_label_position("right")
+    _symmetric(ax, r.E_pos, r.E_neg, axis="x", pad=1.05)
+    _apply(ax, "x", "E", "MV/cm", st)
+
+
+def draw_overlay(ax, items, st: Style, quantity="P", looks=None):
+    """items: [(label, Result), ...] on one pair of axes. looks: [(color, line style), ...]"""
+    looks = looks or curve_colors(PALETTES["Default"], len(items))
+    log = _is_log(st, "J")
+    f = np.abs if log else (lambda v: v)
+    lab_j = "|J| (A/cm²)" if log else LAB_J
+    n = 4 if st.label_pt > 14 else 5
+
+    def limits(a, name, arrays):
+        if name == "J" and log:
+            _log_range(a, st, *arrays)
+        _apply(a, "y", name, "A/cm²" if name == "J" else "µC/cm²", st)
+
+    main = "J" if quantity == "J" else "P"
+    ys, xs = [], []
+    for i, (label, r) in enumerate(items):
+        y1, y2 = (r.P_pos, r.P_neg) if main == "P" else (f(r.J_pos), f(r.J_neg))
+        c, ls = looks[i]
+        ax.plot(r.E_pos, y1, color=c, ls=ls, lw=st.line_lw, label=label)
+        ax.plot(r.E_neg, y2, color=c, ls=ls, lw=st.line_lw)
+        ys += [y1, y2]
+        xs += [r.E_pos, r.E_neg]
+    _symmetric(ax, *ys)
+    _dress(ax, st, LAB_E, lab_j if main == "J" else LAB_P, nx=n, ny=n)
+    limits(ax, main, ys)
+    if quantity == "both":          # P solid on the left, J dashed on the right, one color per file
+        ax2 = ax.twinx()
+        for i, (_, r) in enumerate(items):
+            for x, y in ((r.E_pos, r.J_pos), (r.E_neg, r.J_neg)):
+                ax2.plot(x, f(y), color=looks[i][0], ls=(0, (4, 1.5)), lw=st.line_lw * 0.75)
+        js = [r.J for _, r in items]
+        _symmetric(ax2, *js)
+        _dress(ax2, st, "", lab_j + (" - - -" if st.label_pt <= 14 else ""), nx=n, ny=n)
+        limits(ax2, "J", js)
+        ax2.yaxis.set_label_position("right")
+    _symmetric(ax, *xs, axis="x", pad=1.05)
+    _apply(ax, "x", "E", "MV/cm", st)
+
+
+def _text_width(text, size):
+    return TextPath((0, 0), text or " ", size=size, prop=FontProperties()).get_extents().width
+
+
+def _occupied(axes, nx=160, ny=120):
+    """Running count of the plot cells that a curve passes through."""
+    grid = np.zeros((nx + 1, ny + 1))
+    f = np.linspace(0, 1, 8)[:, None, None]
+    for ax in axes:
+        for line in ax.get_lines():
+            xy = np.column_stack([np.asarray(v, float) for v in line.get_data()])
+            if len(xy) < 2:
+                continue
+            with np.errstate(all="ignore"):
+                p = ax.transLimits.transform(ax.transScale.transform(xy)) * (nx, ny)
+            p = (p[:-1] * (1 - f) + p[1:] * f).reshape(-1, 2)
+            p = p[np.isfinite(p).all(axis=1)].astype(int)
+            p = p[((p >= 0) & (p < (nx, ny))).all(axis=1)]
+            grid[p[:, 0] + 1, p[:, 1] + 1] = 1
+    return grid.cumsum(0).cumsum(1), nx, ny
+
+
+def _free_spot(count, w, h, mx, my, any_spot=False):
+    """Lower left corner of an empty place of size w x h (plot fractions), nearest to a corner; or None.
+    any_spot: when nothing is empty, take the place with the fewest curves."""
+    grid, nx, ny = count
+    if w + 2 * mx > 1 or h + 2 * my > 1:
+        return None
+    x, y = np.meshgrid(np.linspace(mx, 1 - w - mx, 40), np.linspace(my, 1 - h - my, 40), indexing="ij")
+
+    def cell(v, n):
+        return np.clip(v * n, 0, n).astype(int)
+    i0, i1 = cell(x - mx * 0.7, nx), np.minimum(cell(x + w + mx * 0.7, nx) + 1, nx)
+    j0, j1 = cell(y - my * 0.7, ny), np.minimum(cell(y + h + my * 0.7, ny) + 1, ny)
+    hits = grid[i1, j1] - grid[i0, j1] - grid[i1, j0] + grid[i0, j0]
+    if hits.min() > 0 and not any_spot:
+        return None
+    far = np.minimum(x, 1 - w - x) + np.minimum(y, 1 - h - y) - 0.001 * y     # equal corners: take the top one
+    far[hits > hits.min()] = np.inf
+    k = np.unravel_index(np.argmin(far), far.shape)
+    return x[k], y[k]
+
+
+def legend_inside(axes, w_pt, h_pt, st: Style):
+    """Legend inside the plot without covering a curve.
+
+    axes: the axes and, with two y axes, its twin. Takes the largest text that fits in an
+    empty place; when there is none, the y range grows to make room above the curves.
+    """
+    handles, labels = axes[0].get_legend_handles_labels()
+    n = len(labels)
+    unit = max(_text_width(t, 10) for t in labels) / 10       # width of the longest name at 1 pt
+    mx, my = 5 / w_pt, 5 / h_pt
+
+    def size(fs, cols):
+        return ((cols * (unit + 2.1) + (cols - 1) * 0.8 + 0.4) * fs / w_pt,
+                (-(-n // cols) * 1.24 + 0.4) * fs / h_pt)
+
+    count, spot = _occupied(axes), None
+    top = max(6.0, round(st.tick_pt * 0.85 * 2) / 2)
+    for fs in np.arange(top, 5.9, -0.5):
+        for cols in (1, 2, 3):
+            if cols <= n:
+                spot = _free_spot(count, *size(fs, cols), mx, my)
+            if spot:
+                break
+        if spot:
+            break
+    fixed = any(st.axes.get(ax.fv_axes["y"][0]) and st.axes[ax.fv_axes["y"][0]].hi is not None for ax in axes)
+    if not spot and fixed:                                   # the user's range is not changed
+        for fs in np.arange(6, 3.9, -0.5):
+            for cols in (1, 2, 3):
+                spot = spot or _free_spot(count, *size(fs, cols), mx, my, any_spot=True)
+            if spot:
+                cols = next(c for c in (1, 2, 3) if _free_spot(count, *size(fs, c), mx, my, any_spot=True))
+                break
+    if not spot:
+        for fs in np.arange(min(top, 8), 3.9, -0.5):
+            cols = max([c for c in range(1, min(n, 8) + 1) if size(fs, c)[0] + 2 * mx <= 1], default=1)
+            if size(fs, cols)[1] <= 0.36:
+                break
+        w, h = size(fs, cols)
+        room = min(0.6, h + 2.2 * my)
+        for ax in axes:                                  # same factor for both, so the zeros stay level
+            lo, hi = ax.get_ylim()
+            if ax.get_yscale() == "log":
+                ax.set_ylim(lo, lo * (hi / lo) ** (0.95 / (1 - room)))
+            else:
+                ax.set_ylim(lo, lo + (hi - lo) * 0.95 / (1 - room))     # the curves end at 95 %
+        spot = mx, 1 - h - my
+    leg = axes[-1].legend(handles, labels, loc="lower left", bbox_to_anchor=spot, fontsize=fs, ncols=cols,
+                          borderaxespad=0, borderpad=0.2, labelspacing=0.22, handlelength=1.5, handletextpad=0.5,
+                          columnspacing=0.8, framealpha=0.75, facecolor="white", edgecolor="none", fancybox=False)
+    leg.set_in_layout(False)
+    return leg
+
+
+def draw_endurance(ax, items, st: Style, quantity="Pr", looks=None):
+    """One quantity against cycles. items: [(legend text, Endurance), ...]
+    Filled points: first curve (Pr+ ...); open points: second curve (Pr− ...)."""
+    _, _, lab, unit, curves, by_sign = next(q for q in ENDURANCE if q[0] == quantity)
+    looks = looks or curve_colors(PALETTES["Default"], len(items))
+    size = st.line_lw * 2.6 + 1
+    linear = bool(st.axes.get("fm_N") and st.axes["fm_N"].alt)
+    seen = []
+    for (label, r), (color, ls) in zip(items, looks):
+        for k, name in enumerate(curves):
+            if name not in r.series:
+                continue
+            ok = np.isfinite(r.series[name]) & ((r.cycles > 0) | linear)
+            text = name.replace("-", "−") if len(items) == 1 and len(curves) > 1 else label
+            ax.plot(r.cycles[ok], r.series[name][ok], color=color, ls=ls, lw=st.line_lw, marker="o", ms=size,
+                    mew=st.line_lw * 0.8, mfc=color if k == 0 else "white",
+                    label=text if k == 0 or len(items) == 1 else "_")
+            seen.append(r.cycles[ok])
+    if len(items) > 1 and not by_sign:
+        for k, name in enumerate(curves):
+            ax.plot([], [], color=INK, ls="", marker="o", ms=size, mfc=INK if k == 0 else "white",
+                    label=name)
+    ax.margins(y=0.1)
+    if not linear:
+        ax.set_xscale("log")
+    n = 4 if st.label_pt > 14 else 6
+    _dress(ax, st, "Cycles", lab + (f" ({unit})" if unit else ""), nx=n if linear else 5, ny=n)
+    if not linear:
+        ax.xaxis.set_major_locator(LogLocator(numticks=n + 2))
+        ax.tick_params(axis="x", which="minor", direction="in", width=st.frame_lw * 0.5, length=max(2, st.tick_pt * 0.2))
+        x = np.concatenate(seen) if seen else np.array([1.0])
+        if x.size:
+            ax.set_xlim(x.min() / 1.7, x.max() * 1.7)
+    _apply(ax, "x", "fm_N", "", st)
+    _apply(ax, "y", f"fm_{quantity}", unit, st)
+
+
+def draw_cv(ax, items, st: Style, quantity="C", looks=None):
+    """Sweep of one quantity. quantity "eps+tan": permittivity (left) and tan δ (right, dashed)."""
+    looks = looks or curve_colors(PALETTES["Default"], len(items))
+    n = 4 if st.label_pt > 14 else 6
+    two = quantity == "eps+tan"
+
+    def one(a, q, dashed, color):
+        _, _, lab, unit = next(x for x in CV_QUANTITIES if x[0] == q)
+        log = q == "tan" and st.tan_log
+        for (label, r), (c, ls) in zip(items, looks):
+            if q not in r.series:
+                continue
+            y = r.series[q]
+            y = np.where(y > 0, y, np.nan) if log else y
+            a.plot(r.V if st.cv_x == "V" else r.E, y, color=color or c, ls=(0, (4, 1.5)) if dashed else ls,
+                   lw=st.line_lw, marker="o", ms=st.line_lw * 1.6 + 0.6, mfc="white" if dashed else None,
+                   mew=st.line_lw * 0.6, label=label)
+        a.margins(x=0.03, y=0.08)
+        _dress(a, st, ("V (V)" if st.cv_x == "V" else LAB_E) if not dashed else "",
+               lab + (f" ({unit})" if unit else ""), color or INK, nx=n, ny=n)
+        if log:
+            a.set_yscale("log")
+            a.tick_params(axis="y", which="minor", direction="in", width=st.frame_lw * 0.5,
+                          length=max(2, st.tick_pt * 0.2), color=INK)
+        a.autoscale_view()
+        if not dashed:
+            _apply(a, "x", f"cv_{st.cv_x}", "V" if st.cv_x == "V" else "MV/cm", st)
+        _apply(a, "y", f"cv_{q}", unit, st)
+
+    if not two:
+        one(ax, quantity, False, None)
+        return
+    single = len(items) == 1             # one file: color by quantity; several: color by file
+    one(ax, "eps", False, st.p_color if single else None)
+    if any("tan" in r.series for _, r in items):
+        ax2 = ax.twinx()
+        one(ax2, "tan", True, st.j_color if single else None)
+        ax2.yaxis.set_label_position("right")
+
+
+def cv_figure(items, st: Style, quantity="C", looks=None) -> Figure:
+    return _single(st, lambda ax: draw_cv(ax, items, st, quantity, looks))
+
+
+def _single(st, draw):
+    """One panel of the exact size, with the legend inside if there is more than one curve."""
+    fig = Figure(figsize=st.size_in)
+    ax = fig.add_axes([0, 0, 1, 1])
+    draw(ax)
+    w, h = (v * 72 for v in st.size_in)
+    _place(fig.axes, w, h, st)
+    if has_legend(ax):
+        box = ax.get_position()
+        legend_inside(fig.axes, box.width * w, box.height * h, st)
+        _place(fig.axes, w, h, st)
+    return fig
+
+
+def endurance_figure(items, st: Style, quantity="Pr", looks=None) -> Figure:
+    return _single(st, lambda ax: draw_endurance(ax, items, st, quantity, looks))
+
+
+def has_legend(ax):
+    """A single unnamed curve needs no legend."""
+    return len(ax.get_legend_handles_labels()[1]) > 1
+
+
+def _time_unit(t_end):
+    return (1e6, "µs") if t_end < 5e-3 else (1e3, "ms") if t_end < 5 else (1, "s")
+
+
+def _current_unit(y):
+    m = np.nanmax(np.abs(y)) if y.size else 0
+    return (1e3, "mA") if m >= 1e-4 else (1e6, "µA") if m >= 1e-7 else (1e9, "nA")
+
+
+def _train(ax, table, field, names, st, width_s, delay_s):
+    t, y, regions = pulse_train(table, field, 5 if field == "V" else 4, width_s, delay_s)
+    ft, ut = _time_unit(t[-1])
+    fy, uy = (1, "V") if field == "V" else _current_unit(y)
+    y = y * fy
+    lo, hi = np.nanmin(y), np.nanmax(y)
+    span = (hi - lo) or 1
+    ax.set_ylim(lo - 0.24 * span, hi + 0.08 * span)
+    ax.set_xlim(0, t[-1] * ft)
+    for i, (a, b) in enumerate(regions):
+        ax.axvspan(a * ft, b * ft, color=PULSE, lw=0, zorder=0)
+        if i:
+            ax.axvspan(regions[i - 1][1] * ft, a * ft, color=GAP, lw=0, zorder=0)
+        if i < 4:
+            ax.text((a + b) / 2 * ft, 0.076, names[i], ha="center", va="center", clip_on=True,
+                    transform=ax.get_xaxis_transform(), fontsize=st.tick_pt, fontweight="bold", color=INK)
+    ax.axhline(0, color="#8D95A0", lw=0.8)
+    ax.plot(t * ft, y, color=INK if field == "V" else st.j_color, lw=st.line_lw)
+    n = 4 if st.label_pt > 14 else 6
+    _dress(ax, st, f"Time ({ut})", f"{field} ({uy})", nx=n, ny=6)
+    _apply(ax, "x", "train_t", ut, st, ft)
+    _apply(ax, "y", f"train_{field}", uy, st, fy)
+
+
+def _pair(ax, table, a, b, order, st, width_s):
+    curves = [(x, *pulse_vs_time(table.sets[order.index(x)], "I", width_s)) for x in (a, b)]
+    ft, ut = _time_unit(max(t[-1] for _, t, _ in curves))
+    fy, uy = _current_unit(np.concatenate([y for *_, y in curves]))
+    for (x, t, y), c, ls in zip(curves, (st.a_color, st.b_color), ("-", (0, (4, 1.5)))):
+        ax.plot(t * ft, y * fy, color=c, ls=ls, lw=st.line_lw, label=x)
+    ax.margins(x=0.02, y=0.08)
+    ax.autoscale_view()
+    ax.legend(frameon=False, fontsize=st.tick_pt, loc="best", handlelength=1.6, borderaxespad=0.3)
+    n = 4 if st.label_pt > 14 else 6
+    _dress(ax, st, f"Time ({ut})", f"I ({uy})", nx=n, ny=n)
+    _apply(ax, "x", "pair_t", ut, st, ft)
+    _apply(ax, "y", "pair_I", uy, st, fy)
+
+
+def draw_transient(axes, table, st: Style, order="PUND", pair="PU", width_s=None, delay_s=None, loop=1):
+    """PUND: voltage train, current train, P vs U (or N vs D). DHM: V, I and P against time."""
+    if table.kind == "PUND":
+        _train(axes[0], table, "V", order, st, width_s, delay_s)
+        _train(axes[1], table, "I", order, st, width_s, delay_s)
+        _pair(axes[2], table, *pair, order, st, width_s)
+        return
+    s = table.sets[min(loop, len(table.sets)) - 1]
+    for ax, field, color in zip(axes, "VIP", (INK, st.j_color, st.p_color)):
+        t, y = pulse_vs_time(s, field)
+        ft, ut = _time_unit(t[-1])
+        fy, uy = {"V": (1, "V"), "P": (1, "µC/cm²")}.get(field) or _current_unit(y)
+        ax.axhline(0, color="#8D95A0", lw=0.8)
+        ax.plot(t * ft, y * fy, color=color, lw=st.line_lw)
+        ax.margins(x=0.02, y=0.08)
+        n = 4 if st.label_pt > 14 else 6
+        _dress(ax, st, f"Time ({ut})", f"{field} ({uy})", nx=n, ny=n)
+        _apply(ax, "x", "dhm_t", ut, st, ft)
+        _apply(ax, "y", f"dhm_{field}", uy, st, fy)
+
+
+def _tick_chars(ax):
+    ticks = [v for v in ax.get_yticks() if ax.get_ylim()[0] <= v <= ax.get_ylim()[1]]
+    texts = ax.yaxis.get_major_formatter().format_ticks(ticks)
+    return max((3.2 if "$" in t else len(t) for t in texts), default=3)      # "$" = power of ten
+
+
+def _place(axes, w_pt, h_pt, st: Style, top_pt=0.0):
+    """Margins worked out from the text size, so panels line up and nothing is cut off."""
+    def side(ax):
+        return (st.label_pt * 1.3 + st.tick_pt * (0.56 * _tick_chars(ax) + 0.5) + 6) / w_pt
+    left = side(axes[0])
+    right = side(axes[1]) if len(axes) > 1 else (st.tick_pt * 0.9) / w_pt
+    bottom = (st.label_pt * 1.4 + st.tick_pt * 1.4 + 2) / h_pt
+    top = (top_pt + st.frame_lw + 2) / h_pt
+    for a in axes:
+        a.set_position([left, bottom, max(0.05, 1 - left - right), max(0.05, 1 - bottom - top)])
+
+
+def loop_figure(r, st: Style, show="both") -> Figure:
+    fig = Figure(figsize=st.size_in)
+    draw_loop(fig.add_axes([0, 0, 1, 1]), r, st, show)
+    _place(fig.axes, st.width_mm / 25.4 * 72, st.height_mm / 25.4 * 72, st)
+    return fig
+
+
+def overlay_figure(items, st: Style, quantity="P", looks=None) -> Figure:
+    fig = Figure(figsize=st.size_in)
+    draw_overlay(fig.add_axes([0, 0, 1, 1]), items, st, quantity, looks)
+    w, h = (v * 72 for v in st.size_in)
+    _place(fig.axes, w, h, st)
+    box = fig.axes[0].get_position()
+    legend_inside(fig.axes, box.width * w, box.height * h, st)
+    _place(fig.axes, w, h, st)          # tick labels can change when the range grew
+    return fig
+
+
+def transient_figure(table, st: Style, **kw) -> Figure:
+    """Three panels side by side; every panel has the requested size."""
+    w, h = st.size_in
+    fig = Figure(figsize=(w * 3, h))
+    subs = fig.subfigures(1, 3)
+    axes = [f.add_axes([0, 0, 1, 1]) for f in subs]
+    draw_transient(axes, table, st, **kw)
+    for a in axes:
+        _place([a], w * 72, h * 72, st)
+    return fig
+
+
+def grid_figure(items, st: Style, show="both") -> Figure:
+    """Up to three panels per row; every panel has the requested size."""
+    n = len(items)
+    cols = min(3, n)
+    rows = -(-n // cols)
+    w, h = st.size_in
+    title_h = 0.22
+    fig = Figure(figsize=(w * cols, (h + title_h) * rows))
+    subs = fig.subfigures(rows, cols, squeeze=False)
+    for k in range(rows * cols):
+        sf = subs[k // cols][k % cols]
+        if k >= n:
+            continue
+        label, r = items[k]
+        sf.text(0.5, 1 - 0.02, shorten(label, int(w * 72 / 5.2)), ha="center", va="top", fontsize=9, color=INK)
+        ax = sf.add_axes([0, 0, 1, 1])
+        draw_loop(ax, r, st, show)
+        _place(sf.axes, w * 72, (h + title_h) * 72, st, title_h * 72)
+    return fig
+
+
+def shorten(text, n):
+    return text if len(text) <= n else text[: n // 2 - 1] + "…" + text[-(n // 2 - 1):]

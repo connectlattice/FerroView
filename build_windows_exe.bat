@@ -7,9 +7,15 @@ if not exist .venv\installed.txt (
   exit /b 1
 )
 .venv\Scripts\python -m pip install pyinstaller || .venv\Scripts\python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pyinstaller || goto failed
-.venv\Scripts\python -m PyInstaller --noconfirm --onefile --windowed --name FerroView --exclude-module tkinter --collect-data pptx --icon ferroview.ico --add-data "ferroview.ico;." --add-data "README.md;." --add-data "demo;demo" app.py || goto failed
+.venv\Scripts\python tools\third_party_notices.py || goto failed
+.venv\Scripts\python -m PyInstaller --noconfirm --clean FerroView.spec || goto failed
+start /wait dist\FerroView.exe --selftest
+if errorlevel 1 (
+  if exist ferroview_selftest.log type ferroview_selftest.log
+  goto failed
+)
 echo.
-echo Done: dist\FerroView.exe
+echo Done and tested: dist\FerroView.exe
 pause
 exit /b
 :failed

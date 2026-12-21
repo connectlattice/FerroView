@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
 """Export: plotted data for Origin (Excel or text), image files and PowerPoint."""
 from __future__ import annotations
 

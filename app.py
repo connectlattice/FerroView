@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
 """FerroView (PUND, DHM, endurance, C-V): desktop interface. Start with:  python app.py"""
 from __future__ import annotations
 
@@ -29,9 +31,10 @@ from fe_core import (CV_PARAMETERS, CV_QUANTITIES, ENDURANCE, PARAMETERS, SUPPOR
                      save_summary_csv, save_workbook)
 
 APP = "FerroView"
-VERSION = "1.7"
-AUTHOR = "Shahbaz Afzal"
-AFFILIATION = "Department of Materials Science and Engineering, Southern University of Science and Technology (SUSTech), Shenzhen"
+VERSION = "1.8"
+COPYRIGHT = "Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors"
+WEBSITE = "https://connectlattice.net"
+SOURCE = "https://github.com/connectlattice/FerroView"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))    # also right inside the .exe
 OWN_TAB = {"FM": 4, "CV": 5}          # kinds of data with a tab of their own
 SHOW = (("P–E and J–E, two plots", "split"), ("P–E and J–E, one plot", "both"), ("P–E only", "P"), ("J–E only", "J"))
@@ -573,16 +576,19 @@ class HeaderDialog(QDialog):
 
 
 class GuideDialog(QDialog):
-    def __init__(self, win):
+    def __init__(self, win, title=f"{APP} user guide", files=("GUIDE.md",)):
         super().__init__(win)
-        self.setWindowTitle(f"{APP} user guide")
+        self.setWindowTitle(title)
         self.resize(820, 700)
         v = QVBoxLayout(self)
         self.view = QTextBrowser(openExternalLinks=True)
-        try:
-            self.view.setMarkdown((HERE / "README.md").read_text(encoding="utf-8"))
-        except OSError:
-            self.view.setPlainText("The guide (README.md) is missing from the program folder.")
+        texts = [(HERE / f).read_text(encoding="utf-8") for f in files if (HERE / f).exists()]
+        if not texts:
+            self.view.setPlainText(f"{files[0]} is missing from the program folder. See {SOURCE}")
+        elif files[0].endswith(".md"):
+            self.view.setMarkdown(texts[0])
+        else:
+            self.view.setPlainText(("\n\n" + "=" * 78 + "\n\n").join(texts))
         self.search = QLineEdit(placeholderText="Search, then press Enter for the next hit")
         self.search.returnPressed.connect(self.find)
         v.addWidget(self.search)
@@ -711,8 +717,9 @@ class ExportDialog(QDialog):
         left = QVBoxLayout()
         root.addLayout(left)
 
-        box = QGroupBox(f"What to save ({' and '.join(t for t, n in ((f'{len(entries)} loops', entries), (f'{len(self.runs)} endurance', self.runs),
-                                                               (f'{len(self.sweeps)} C–V', self.sweeps)) if n)})")
+        parts = [f"{len(group)} {name}" for name, group in
+                 (("loops", entries), ("endurance", self.runs), ("C–V", self.sweeps)) if group]
+        box = QGroupBox(f"What to save ({', '.join(parts)})")
         v = QVBoxLayout(box)
         v.setSpacing(2)
         self.checks = {}
@@ -727,7 +734,7 @@ class ExportDialog(QDialog):
                               ("grid", "All measurements in one figure, 3 per row (P–E, J–E)", many),
                               ("overlay", "Comparison figures: P–E, J–E, and both together", many),
                               ("xlsx", "Full record per measurement with file header (.xlsx)", False),
-                              ("csv", "Loop per measurement, as from the MATLAB script (.csv)", False)):
+                              ("csv", "Loop only, one file per measurement (.csv)", False)):
             c = QCheckBox(text)
             c.setChecked(on)
             self.checks[key] = c
@@ -980,8 +987,8 @@ class ExportDialog(QDialog):
                     self.win.legend_items(self.runs), st, q, self.win.looks(self.runs)))
         if on["cv"]:
             for q in self.cv_parts():
-                figure(f"CV_{ {'eps': 'permittivity', 'tan': 'tan_delta', 'eps+tan': 'permittivity_and_tan_delta'}.get(q, q)}",
-                       "C-V", lambda q=q: pp.cv_figure(self.win.legend_items(self.sweeps), st, q, self.win.looks(self.sweeps)))
+                name = {"eps": "permittivity", "tan": "tan_delta", "eps+tan": "permittivity_and_tan_delta"}.get(q, q)
+                figure(f"CV_{name}", "C-V", lambda q=q: pp.cv_figure(self.win.legend_items(self.sweeps), st, q, self.win.looks(self.sweeps)))
         if on["grid"]:
             pages = [titles[i:i + 12] for i in range(0, len(titles), 12)]
             for q in parts:
@@ -1132,10 +1139,10 @@ class Main(QMainWindow):
         self.order.addItem("N, D, P, U", "NDPU")
         self.method = QComboBox()
         self.method.addItem("Follow each pulse (recommended)", False)
-        self.method.addItem("Same as MATLAB script", True)
+        self.method.addItem("First zero crossing (old MATLAB method)", True)
         self.method.setToolTip(
             "Follow each pulse: Pr is read when the field returns to zero after the peak; Ec is read on the rising edge.\n"
-            "Same as MATLAB script: first zero crossing anywhere in the data. Use it to compare with older results.")
+            "First zero crossing: anywhere in the data, as in the MATLAB scripts FerroView grew from. Use it to compare with older results.")
         self.centre = QCheckBox("Centre loop vertically")
         self.rescale = QCheckBox("Correct P for my electrode area")
         self.rescale.setToolTip("The tester calculates polarization with the area typed into the tester.\n"
@@ -1143,7 +1150,7 @@ class Main(QMainWindow):
         self.loop = QComboBox()
         for name, k in (("Loop 1: V+, I1, P1", 1), ("Loop 2: V+, I2, P2", 2), ("Loop 3: V−, I3, P3", 3)):
             self.loop.addItem(name, k)
-        self.loop.setToolTip("The tester stores three loops per DHM measurement. Loop 1 is the one the MATLAB scripts use.")
+        self.loop.setToolTip("The tester stores three loops per DHM measurement.")
         o.addRow("DHM loop", self.loop)
         o.addRow("PUND pulse order", self.order)
         o.addRow("PUND Pr and Ec", self.method)
@@ -1188,7 +1195,7 @@ class Main(QMainWindow):
         self.pdelay = QDoubleSpinBox(decimals=2, minimum=0, maximum=1e9, singleStep=5, suffix=" µs")
         self.pdelay.setSpecialValueText("Half a pulse")
         self.pdelay.setToolTip("Gap drawn between the pulses (not the real waiting time).\n"
-                               "Half a pulse is 35 µs for 70 µs pulses, as in the MATLAB script.")
+                               "Half a pulse is 35 µs for 70 µs pulses.")
         for w in (self.pwidth, self.pdelay):
             w.setKeyboardTracking(False)
             w.setFixedWidth(112)
@@ -1362,6 +1369,8 @@ class Main(QMainWindow):
         add(m, "How the &values are calculated", lambda: self.open_guide("Calculations"))
         add(m, "&Keyboard shortcuts", self.show_shortcuts)
         m.addSeparator()
+        add(m, "&Report a problem", lambda: QDesktopServices.openUrl(QUrl(f"{SOURCE}/issues")))
+        add(m, "&Licenses", self.show_licenses)
         add(m, f"&About {APP}", self.about)
         self.menus = bar
 
@@ -1429,6 +1438,10 @@ class Main(QMainWindow):
         if heading:
             QTimer.singleShot(0, lambda: self.guide.go_to(heading))
 
+    def show_licenses(self):
+        self.licenses = GuideDialog(self, "Licenses", ("LICENSE", "THIRD_PARTY_NOTICES.txt"))
+        self.licenses.show()
+
     def shortcuts(self):
         out = []
         for m in self.menus.actions():
@@ -1447,14 +1460,17 @@ class Main(QMainWindow):
         return (f"<h2 style='margin-bottom:0'>{APP}</h2><p style='margin-top:2px'>Version {VERSION}</p>"
                 "<p>Analysis and plotting of ferroelectric measurements from aixACCT testers: "
                 "PUND, dynamic hysteresis (DHM), endurance (FM) and capacitance (C–V).</p>"
-                f"<p><b>{AUTHOR}</b><br>{AFFILIATION}</p>"
-                f"<p style='color:#5B6470'>Python {sys.version.split()[0]}, Qt for Python {PySide6.__version__} (LGPL), "
-                f"Matplotlib {matplotlib.__version__}.<br>Independent software, not a product of aixACCT Systems.</p>")
+                f"<p>Developed by Team <a href='{WEBSITE}'>connectlattice.net</a><br>{COPYRIGHT}</p>"
+                f"<p>Free software under the GNU GPL, version 3. It comes with no warranty. "
+                f"<a href='{SOURCE}'>Source code</a></p>"
+                f"<p style='color:#5B6470'>Python {sys.version.split()[0]}, Qt for Python {PySide6.__version__}, "
+                f"Matplotlib {matplotlib.__version__}<br>Independent software, not a product of aixACCT Systems.</p>")
 
     def about(self):
         box = QMessageBox(self)
         box.setWindowTitle(f"About {APP}")
         box.setIconPixmap(self.windowIcon().pixmap(72, 72))
+        box.setTextFormat(Qt.RichText)
         box.setText(self.about_text())
         box.setStandardButtons(QMessageBox.Close)
         box.exec()
@@ -2044,7 +2060,50 @@ def light_palette():
     return p
 
 
+def self_test():
+    """FerroView --selftest: opens the demo files and saves every kind of output. Exit code 0 = all fine."""
+    import os
+    import tempfile
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    app = QApplication(sys.argv[:1])
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "out"
+        win = Main(QSettings(str(Path(d) / "test.ini"), QSettings.IniFormat))
+        win.add_files(sorted((HERE / "demo").glob("*.dat")), remember=False)
+        kinds = {e.table.kind for e in win.entries if e.result}
+        assert kinds == {"PUND", "DHM", "FM", "CV"}, f"demo files: {kinds}"
+        for i in range(win.tabs.count()):
+            win.tabs.setCurrentIndex(i)
+            app.processEvents()
+        box = ExportDialog(win, win.active(), win.current())
+        for c in (*box.checks.values(), *box.fmt.values()):
+            c.setChecked(True)
+        box.dpi.setValue(100)
+        box.folder.setText(str(out))
+        win.exported = lambda *_: None
+
+        def fail(*args):
+            raise RuntimeError(args[-1])     # no window to click on during a test
+        QMessageBox.warning = QMessageBox.information = QMessageBox.question = fail
+        box.go()
+        files = list(out.iterdir())
+        assert len(files) > 60 and all(f.stat().st_size for f in files), f"only {len(files)} files saved"
+        assert {f.suffix for f in files} == {".xlsx", ".txt", ".csv", ".tiff", ".jpg", ".png", ".pdf", ".svg", ".pptx"}
+        for name in ("GUIDE.md", "LICENSE", "THIRD_PARTY_NOTICES.txt", "ferroview.ico"):
+            assert (HERE / name).exists(), f"{name} is missing"
+        if sys.stdout:                      # None in a windowed .exe
+            print(f"{APP} {VERSION}: self test passed, {len(files)} files")
+
+
 def main():
+    if "--selftest" in sys.argv:
+        try:
+            self_test()
+        except Exception:                   # a windowed .exe has no console, so keep the reason in a file
+            import traceback
+            Path("ferroview_selftest.log").write_text(traceback.format_exc(), encoding="utf-8")
+            sys.exit(1)
+        sys.exit(0)
     app = QApplication(sys.argv)
     app.setApplicationName(APP)
     app.setStyle("Fusion")

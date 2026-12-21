@@ -1,12 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
 """
 PUND, DHM, endurance (FM) and C-V calculations: reading aixACCT files, loops, parameters, saving.
-
-Python port of these MATLAB scripts:
-    pund_same_thickness_electrode_area.m      switched P-E and J-E from PUND
-    plot_pund_transient_current.m             voltage train, current train, P vs U
-    read_dhm_readsmulti_same_sample.m         DHM P-E and J-E
-    read_dhm_file_readsmulti_P_I_separate.m   DHM, several files, separate plots
-    read_dhm_file_readsmulti_P_I_together.m   DHM, several files, one plot
 
 There is no interface code here, so it also works from a script or notebook:
 
@@ -845,7 +840,7 @@ def _process_pund(table, area_um2, thickness_nm, opt):
     if opt.matlab_parameters:
         pr_p, pr_n = _matlab_at_zero(E_pos, P_pos), _matlab_at_zero(E_neg, P_neg)
         ec_p, ec_n = _matlab_at_zero(P_pos, E_pos), _matlab_at_zero(P_neg, E_neg)
-        notes.append("Pr and Ec use the original MATLAB method.")
+        notes.append("Pr and Ec use the first zero crossing (old MATLAB method).")
     else:
         pr_p = _remanent(E_pos, P_pos, +1, "Positive branch", notes)
         pr_n = _remanent(E_neg, P_neg, -1, "Negative branch", notes)
@@ -904,7 +899,7 @@ def pulse_train(table: Measurement, field: str, n: int, width_s=None, delay_s=No
 # Saving numbers
 # --------------------------------------------------------------------------
 def save_loop_csv(result: Result, path):
-    """Same columns as the MATLAB script's *_E_P_J_combined.csv."""
+    """Field, polarization and current density of one loop."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["Index", "ElectricField_MV_cm", "Polarization_uC_cm2", "CurrentDensity_A_cm2"])
@@ -913,7 +908,7 @@ def save_loop_csv(result: Result, path):
 
 
 def save_workbook(table: Measurement, r: Result, path, width_s=None, delay_s=None, order="PUND", loop=1):
-    """One Excel file per measurement, with the sheets and columns of the MATLAB scripts."""
+    """One Excel file per measurement: data, pulse trains and file header."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
     from openpyxl.utils import get_column_letter

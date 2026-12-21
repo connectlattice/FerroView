@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
 """Drawing functions shared by the screen and by the exported figures."""
 from __future__ import annotations
 

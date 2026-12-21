@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
 """Color palettes for plots with several curves. The lists follow the ones in Origin."""
 from __future__ import annotations
 

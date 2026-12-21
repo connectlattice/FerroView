@@ -1,43 +1,8 @@
-# -*- mode: python ; coding: utf-8 -*-
+# PyInstaller recipe. Use: python -m PyInstaller --noconfirm --clean FerroView.spec
 from PyInstaller.utils.hooks import collect_data_files
 
-datas = [('ferroview.ico', '.'), ('README.md', '.'), ('demo', 'demo')]
-datas += collect_data_files('pptx')
-
-
-a = Analysis(
-    ['app.py'],
-    pathex=[],
-    binaries=[],
-    datas=datas,
-    hiddenimports=[],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=['tkinter'],
-    noarchive=False,
-    optimize=0,
-)
-pyz = PYZ(a.pure)
-
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name='FerroView',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    icon=['ferroview.ico'],
-)
+data = [(f, ".") for f in ("ferroview.ico", "GUIDE.md", "LICENSE", "THIRD_PARTY_NOTICES.txt")]
+a = Analysis(["app.py"], datas=data + [("demo", "demo")] + collect_data_files("pptx"),
+             hiddenimports=["matplotlib.backends.backend_pdf", "matplotlib.backends.backend_svg"],   # loaded by name
+             excludes=["tkinter", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick"])
+exe = EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, name="FerroView", icon="ferroview.ico", console=False, upx=False)

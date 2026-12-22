@@ -17,7 +17,7 @@ Desktop program for aixACCT PUND, dynamic hysteresis (DHM), endurance (FM, fatig
 - **Edit:** copy the results table or the plot, legend text, colors
 - **View:** tabs (Ctrl+1 to Ctrl+6), axes, reset zoom
 - **Tools:** calculator (pad area, field, permittivity, pulse frequency), file header of the selected measurement, palettes, reset settings
-- **Help:** this guide, calculations, keyboard shortcuts, report a problem, licenses, about
+- **Help:** this guide, calculations, keyboard shortcuts, check for updates, report a problem, licenses, about
 
 ## Endurance (FM)
 

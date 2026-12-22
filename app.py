@@ -12,10 +12,11 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette,
                            QPixmap)
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetworkReply, QNetworkRequest, QSslSocket
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter,
+    QListWidget, QMainWindow, QMenu, QMenuBar, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 import matplotlib
@@ -31,11 +32,13 @@ from fe_core import (CV_PARAMETERS, CV_QUANTITIES, ENDURANCE, PARAMETERS, SUPPOR
                      save_summary_csv, save_workbook)
 
 APP = "FerroView"
-VERSION = "1.8"
+VERSION = "1.9"
 COPYRIGHT = "Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors"
 WEBSITE = "https://connectlattice.net"
 SOURCE = "https://github.com/connectlattice/FerroView"
+RELEASES = "https://api.github.com/repos/connectlattice/FerroView/releases?per_page=20"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))    # also right inside the .exe
+STRIP = "#1B7F45"                      # green of the title strip
 OWN_TAB = {"FM": 4, "CV": 5}          # kinds of data with a tab of their own
 SHOW = (("P–E and J–E, two plots", "split"), ("P–E and J–E, one plot", "both"), ("P–E only", "P"), ("J–E only", "J"))
 AMBER, REDTXT, GREEN = QColor("#8A5A00"), QColor("#B3261E"), QColor("#1E6B3C")
@@ -60,6 +63,24 @@ def to_float(text):
     except ValueError:
         return None
     return v if abs(v) < float("inf") else None
+
+
+def version_key(text):
+    """'v1.10' gives (1, 10), so that 1.10 is newer than 1.9. None if it is not a version number."""
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)", str(text).strip())
+    if not m:
+        return None
+    parts = [int(x) for x in m[1].split(".")]
+    while len(parts) > 1 and parts[-1] == 0:      # 2.0 is the same as 2
+        parts.pop()
+    return tuple(parts)
+
+
+def newest_release(releases):
+    """Tag of the newest release on GitHub that has a Windows program to download. None if there is none."""
+    tags = [r["tag_name"] for r in releases if not r.get("draft") and version_key(r["tag_name"])
+            and any(a["name"].lower().endswith(".exe") for a in r.get("assets", []))]
+    return max(tags, key=version_key, default=None)
 
 
 def show_number(v):
@@ -651,6 +672,52 @@ class Entry:
         return self.area is None or self.thick is None
 
 
+def color_title_bar(widget, background, text):
+    """Color the window's own title bar. Works on Windows 11; returns False everywhere else."""
+    if sys.platform != "win32" or sys.getwindowsversion().build < 22000:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        fn = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        fn.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        fn.restype = ctypes.c_long
+        ok = True
+        for attribute, color in ((35, background), (36, text), (34, background)):    # caption, text, border
+            c = QColor(color)
+            value = wintypes.DWORD(c.red() | c.green() << 8 | c.blue() << 16)
+            ok &= fn(int(widget.winId()), attribute, ctypes.byref(value), ctypes.sizeof(value)) == 0
+        return ok
+    except Exception:                       # only decoration: never stop the program for it
+        return False
+
+
+class TitleStrip(QFrame):
+    """Green strip at the top of the window: logo, file name, folder and program name."""
+    def __init__(self, icon):
+        super().__init__()
+        self.setObjectName("strip")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(10, 4, 10, 4)
+        h.setSpacing(8)
+        pic = QLabel()
+        pic.setPixmap(icon.pixmap(20, 20))
+        self.label = QLabel()
+        self.label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)      # long names never widen the window
+        h.addWidget(pic)
+        h.addWidget(self.label, 1)
+        self.text = ""
+
+    def set_text(self, text):
+        self.text = text
+        self.setToolTip(text)
+        self.label.setText(self.label.fontMetrics().elidedText(text, Qt.ElideMiddle, max(50, self.width() - 50)))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.set_text(self.text)
+
+
 class Toolbar(NavigationToolbar2QT):
     """Home, back, forward, move, zoom. Saving and axis settings have their own windows here."""
     toolitems = [t for t in NavigationToolbar2QT.toolitems if t[0] in ("Home", "Back", "Forward", "Pan", "Zoom")]
@@ -1048,6 +1115,7 @@ class ExportDialog(QDialog):
 class Main(QMainWindow):
     def __init__(self, settings=None):
         super().__init__()
+        self.net = None                       # connection for the update check, made when needed
         self.settings = settings or saved_settings()
         self.entries: list[Entry] = []
         self.busy = False
@@ -1305,7 +1373,16 @@ class Main(QMainWindow):
 
     # ---- menus ----------------------------------------------------------
     def build_menus(self):
-        bar = self.menuBar()
+        # the green strip sits above the menus
+        bar = QMenuBar()
+        self.strip = TitleStrip(self.windowIcon())
+        top = QWidget()
+        v = QVBoxLayout(top)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(self.strip)
+        v.addWidget(bar)
+        self.setMenuWidget(top)
 
         def add(menu, text, fn, key=None, tip=""):
             a = menu.addAction(text)
@@ -1369,12 +1446,28 @@ class Main(QMainWindow):
         add(m, "How the &values are calculated", lambda: self.open_guide("Calculations"))
         add(m, "&Keyboard shortcuts", self.show_shortcuts)
         m.addSeparator()
+        self.a_update = add(m, "&Check for updates…", self.check_updates)
         add(m, "&Report a problem", lambda: QDesktopServices.openUrl(QUrl(f"{SOURCE}/issues")))
         add(m, "&Licenses", self.show_licenses)
         add(m, f"&About {APP}", self.about)
         self.menus = bar
 
+    def show_title(self):
+        """File, folder and program name, in the window title and in the green strip."""
+        cur = self.current()
+        name = f"{APP} {VERSION} {'64' if sys.maxsize > 2 ** 32 else '32'}-bit"
+        if cur is not None:
+            name = f"{cur.table.path.name} - {cur.table.path.parent} - {name}"
+        self.setWindowTitle(name)
+        self.strip.set_text(name)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        # Windows 11 can color the title bar itself, so a second strip is not needed there
+        self.strip.setVisible(not color_title_bar(self, STRIP, "#FFFFFF"))
+
     def sync_menus(self):
+        self.show_title()
         cur = self.current() is not None
         for a in (self.a_remove, self.a_legend, self.a_color, self.a_header):
             a.setEnabled(cur)
@@ -1460,11 +1553,67 @@ class Main(QMainWindow):
         return (f"<h2 style='margin-bottom:0'>{APP}</h2><p style='margin-top:2px'>Version {VERSION}</p>"
                 "<p>Analysis and plotting of ferroelectric measurements from aixACCT testers: "
                 "PUND, dynamic hysteresis (DHM), endurance (FM) and capacitance (C–V).</p>"
-                f"<p>Developed by Team <a href='{WEBSITE}'>connectlattice.net</a><br>{COPYRIGHT}</p>"
+                f"<p>Developed by Team connectlattice.net<br>{COPYRIGHT}</p>"
                 f"<p>Free software under the GNU GPL, version 3. It comes with no warranty. "
                 f"<a href='{SOURCE}'>Source code</a></p>"
                 f"<p style='color:#5B6470'>Python {sys.version.split()[0]}, Qt for Python {PySide6.__version__}, "
-                f"Matplotlib {matplotlib.__version__}<br>Independent software, not a product of aixACCT Systems.</p>")
+                f"Matplotlib {matplotlib.__version__}<br>Independent software, not a product of aixACCT Systems.</p>"
+                f"<p>Website: <a href='{WEBSITE}'>{WEBSITE}</a></p>")
+
+    def check_updates(self):
+        """Asks GitHub for the newest version. Runs only when the user asks for it, and sends nothing about the user."""
+        if self.net is None:
+            QNetworkProxyFactory.setUseSystemConfiguration(True)
+            self.net = QNetworkAccessManager(self)
+        request = QNetworkRequest(QUrl(RELEASES))
+        request.setHeader(QNetworkRequest.UserAgentHeader, APP)
+        request.setRawHeader(b"Accept", b"application/vnd.github+json")
+        request.setTransferTimeout(20000)
+        self.a_update.setEnabled(False)
+        reply = self.net.get(request)
+        wait = QProgressDialog("Checking for updates…", "Cancel", 0, 0, self)
+        wait.setWindowTitle(APP)
+        wait.setWindowModality(Qt.WindowModal)
+        wait.setMinimumDuration(400)
+        wait.setValue(0)                        # starts the clock for showing it
+        stopped = []
+        wait.canceled.connect(lambda: (stopped.append(True), reply.abort()))
+        reply.finished.connect(lambda: self.updates_checked(reply, wait, stopped))
+
+    def updates_checked(self, reply, wait, stopped):
+        self.a_update.setEnabled(True)
+        wait.blockSignals(True)                 # closing it must not count as Cancel
+        wait.close()
+        wait.deleteLater()
+        reply.deleteLater()
+        if stopped:
+            return
+        page = f"{SOURCE}/releases"
+        try:
+            if reply.error() != QNetworkReply.NoError:
+                raise ValueError(reply.errorString())
+            tag = newest_release(json.loads(bytes(reply.readAll())))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self.update_box("Could not check for updates.", "GitHub did not answer. Check your internet connection and try "
+                            "again, or look at the releases page yourself.", "Open releases page", page)
+            return
+        if tag and version_key(tag) > version_key(VERSION):
+            self.update_box(f"{APP} {tag.lstrip('v')} is available.", f"You have version {VERSION}. Download the new Setup file, "
+                            f"close {APP} and run it. Your settings are kept.", "Open download page", f"{page}/tag/{tag}")
+        else:
+            self.update_box(f"{APP} is up to date.", f"You have version {VERSION}.")
+
+    def update_box(self, title, text, button=None, url=None):
+        box = QMessageBox(self)
+        box.setWindowTitle("Check for updates")
+        box.setIconPixmap(self.windowIcon().pixmap(48, 48))
+        box.setText(f"<b>{title}</b>")
+        box.setInformativeText(text)
+        go = box.addButton(button, QMessageBox.AcceptRole) if button else None
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if go is not None and box.clickedButton() is go:
+            QDesktopServices.openUrl(QUrl(url))
 
     def about(self):
         box = QMessageBox(self)
@@ -2035,6 +2184,8 @@ QPushButton#primary:hover { background: #184E8C; }
 QPushButton#primary:disabled { background: #AFC2D8; border-color: #AFC2D8; }
 QHeaderView::section { background: #EEF1F4; border: 0; border-right: 1px solid #D3D8DE;
                        border-bottom: 1px solid #D3D8DE; padding: 4px 6px; font-weight: 600; }
+QFrame#strip { background: #1B7F45; }
+QFrame#strip QLabel { color: #FFFFFF; font-weight: 600; }
 QMenuBar { background: #FFFFFF; border-bottom: 1px solid #D3D8DE; }
 QMenuBar::item { padding: 5px 11px; background: transparent; }
 QMenuBar::item:selected { background: #E3ECF7; }
@@ -2070,6 +2221,8 @@ def self_test():
         out = Path(d) / "out"
         win = Main(QSettings(str(Path(d) / "test.ini"), QSettings.IniFormat))
         win.add_files(sorted((HERE / "demo").glob("*.dat")), remember=False)
+        win.show()
+        assert win.entries[0].table.path.name in win.windowTitle()
         kinds = {e.table.kind for e in win.entries if e.result}
         assert kinds == {"PUND", "DHM", "FM", "CV"}, f"demo files: {kinds}"
         for i in range(win.tabs.count()):
@@ -2089,6 +2242,7 @@ def self_test():
         files = list(out.iterdir())
         assert len(files) > 60 and all(f.stat().st_size for f in files), f"only {len(files)} files saved"
         assert {f.suffix for f in files} == {".xlsx", ".txt", ".csv", ".tiff", ".jpg", ".png", ".pdf", ".svg", ".pptx"}
+        assert QSslSocket.supportsSsl(), "no secure connection for the update check"
         for name in ("GUIDE.md", "LICENSE", "THIRD_PARTY_NOTICES.txt", "ferroview.ico"):
             assert (HERE / name).exists(), f"{name} is missing"
         if sys.stdout:                      # None in a windowed .exe

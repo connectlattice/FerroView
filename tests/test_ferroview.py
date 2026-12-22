@@ -146,6 +146,18 @@ class Colors(unittest.TestCase):
 
 
 class Program(unittest.TestCase):
+    def test_newest_release(self):
+        import app
+        def release(tag, *files, draft=False):
+            return {"tag_name": tag, "draft": draft, "assets": [{"name": f} for f in files]}
+        self.assertGreater(app.version_key("v1.10"), app.version_key("1.9"))
+        self.assertEqual(app.version_key("v2.0"), app.version_key("2"))
+        self.assertIsNotNone(app.version_key(app.VERSION))
+        found = app.newest_release([release("v1.9", "a.exe"), release("v1.10", "a.exe"), release("v3", "a.exe", draft=True),
+                                    release("v2.0"), release("test", "a.exe")])       # v2.0 has no program yet
+        self.assertEqual(found, "v1.10")
+        self.assertIsNone(app.newest_release([]))
+
     def test_open_draw_and_export(self):
         import app
         app.self_test()

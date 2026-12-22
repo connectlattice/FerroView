@@ -30,13 +30,16 @@ All pictures show the synthetic demo data that comes with the program (**Import 
 ## Install
 
 1. Open the [releases page](https://github.com/connectlattice/FerroView/releases).
-2. Download `FerroView.exe` and start it. Nothing is installed, and Python is not needed.
+2. Download the file ending in `_Setup.exe` and follow the wizard. You need neither Python nor an administrator password.
+3. If you cannot install software, download the file ending in `_Portable.exe` instead and start it directly. It opens more slowly.
 
-You need 64-bit Windows 10 or 11. The program is not signed, so Windows may show a warning: choose **More info**, then **Run anyway**. The first seconds of each start are slow because the file unpacks itself. To check your download, compare this result with `SHA256SUMS.txt`:
+You need 64-bit Windows 10 or 11. The program is not signed, so Windows may show a warning: choose **More info**, then **Run anyway**. To check your download, compare this result with `SHA256SUMS.txt`:
 
 ```cmd
-certutil -hashfile FerroView.exe SHA256
+certutil -hashfile FerroView_1.9_Setup.exe SHA256
 ```
+
+To update, choose **Help → Check for updates**, then run the new installer over the old version. FerroView goes online only when you choose this, and sends no data about you or your measurements. To remove FerroView, use **Settings → Apps** in Windows.
 
 ## Run from source
 
@@ -49,7 +52,7 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-Run the tests with `python -m unittest discover -s tests`. `build_windows_exe.bat` makes `FerroView.exe`. GitHub also builds and tests it on Windows after every change.
+Run the tests with `python -m unittest discover -s tests`. `build_windows_exe.bat` makes the Windows program, and the installer if [Inno Setup](https://jrsoftware.org/isinfo.php) is installed. GitHub also builds and tests both on Windows after every change.
 
 `fe_core.py` holds all calculations and has no interface code, so you can use it in your own scripts:
 

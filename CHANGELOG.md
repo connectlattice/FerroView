@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9, 22 December 2026
+
+- Windows installer with Start menu entry, optional desktop icon and uninstaller
+- The installed program starts faster than the portable one
+- Green title strip with the name and folder of the selected file
+- **Help → Check for updates**
+- Website link in the About window
+
 ## 1.8, 22 December 2026
 
 First public version.

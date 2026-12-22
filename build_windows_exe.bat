@@ -1,5 +1,6 @@
 @echo off
-rem Makes one FerroView.exe that runs on PCs without Python. Run run_windows.bat once before this.
+rem Makes the Windows downloads in dist\release. Run run_windows.bat once before this.
+rem The installer is made too when Inno Setup is installed (https://jrsoftware.org/isinfo.php).
 cd /d "%~dp0"
 if not exist .venv\installed.txt (
   echo Start run_windows.bat once first, then run this again.
@@ -7,15 +8,10 @@ if not exist .venv\installed.txt (
   exit /b 1
 )
 .venv\Scripts\python -m pip install pyinstaller || .venv\Scripts\python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pyinstaller || goto failed
-.venv\Scripts\python tools\third_party_notices.py || goto failed
-.venv\Scripts\python -m PyInstaller --noconfirm --clean FerroView.spec || goto failed
-start /wait dist\FerroView.exe --selftest
-if errorlevel 1 (
-  if exist ferroview_selftest.log type ferroview_selftest.log
-  goto failed
-)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_windows.ps1 -Python .venv\Scripts\python.exe || goto failed
 echo.
-echo Done and tested: dist\FerroView.exe
+echo Done and tested. The files are in dist\release
+explorer dist\release
 pause
 exit /b
 :failed

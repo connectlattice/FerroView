@@ -52,8 +52,9 @@ def origin_tables(items, order="PUND", width_s=None, delay_s=None, loop=1):
             _, p = pulse_vs_time(s, "P")
             ft, ut = pp._time_unit(t[-1])
             fy, uy = pp._current_unit(i)
+            fq, uq = pp.charge_unit(p) if m.charge else (1, "µC/cm²")
             trains["DHM_vs_Time"] += [("Time", ut, name, t * ft), ("V", "V", name, v), ("I", uy, name, i * fy),
-                                      ("P", "µC/cm²", name, p)]
+                                      ("Q" if m.charge else "P", uq, name, p * fq)]
     return [("P-E", pe), ("J-E", je)] + [(k, v) for k, v in trains.items() if v]
 
 
@@ -81,7 +82,7 @@ def _rows(columns):
     for k in range(3):
         yield [c[k] for c in columns]
     for i in range(max(len(c[3]) for c in columns)):
-        yield [float(f"{c[3][i]:.8g}") if i < len(c[3]) and np.isfinite(c[3][i]) else None for c in columns]
+        yield [float(f"{c[3][i]:.{12 if c[0] == 'Time' else 8}g}") if i < len(c[3]) and np.isfinite(c[3][i]) else None for c in columns]
 
 
 def save_origin_xlsx(tables, path):

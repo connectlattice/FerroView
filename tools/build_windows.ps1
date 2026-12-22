@@ -44,7 +44,11 @@ if ($iscc) {
 if ($TestInstaller) {
     $target = Join-Path ([IO.Path]::GetTempPath()) "FerroView installer test"
     $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
-    Start-Checked "Install" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/DIR=`"$target`"")
+    $before = "$target before"
+    Start-Checked "Install in a first folder" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/DIR=`"$before`"")
+    if (-not (Test-Path "$before\FerroView.exe")) { throw "The first installation is missing." }
+    Start-Checked "Install in another folder" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/DIR=`"$target`"")
+    if (Test-Path "$before\FerroView.exe") { throw "Two versions are installed: the first one was not removed." }
     Start-Checked "Test the installed program" "$target\FerroView.exe" @("--selftest")
     Start-Checked "Uninstall" "$target\unins000.exe" $quiet
     for ($i = 0; $i -lt 30 -and (Test-Path "$target\FerroView.exe"); $i++) { Start-Sleep 1 }

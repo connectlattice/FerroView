@@ -2,7 +2,7 @@
 # Makes dist/FerroView.exe (one portable file) and dist/FerroView_app (a folder for the installer; starts faster).
 from PyInstaller.utils.hooks import collect_data_files
 
-data = [(f, ".") for f in ("ferroview.ico", "GUIDE.md", "LICENSE", "THIRD_PARTY_NOTICES.txt")]
+data = [(f, ".") for f in ("ferroview.ico", "GUIDE.md", "FerroView_Manual.pdf", "LICENSE", "THIRD_PARTY_NOTICES.txt")]
 a = Analysis(["app.py"], datas=data + [("demo", "demo")] + collect_data_files("pptx"),
              hiddenimports=["matplotlib.backends.backend_pdf", "matplotlib.backends.backend_svg"],   # loaded by name
              excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick"])

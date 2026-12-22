@@ -14,6 +14,8 @@ from matplotlib.textpath import TextPath
 from matplotlib.ticker import AutoMinorLocator, LogLocator, MaxNLocator, MultipleLocator
 
 from fe_colors import PALETTES, curve_colors
+import fe_kinetics as fk
+import fe_split as ks
 from fe_core import CV_QUANTITIES, ENDURANCE, pulse_train, pulse_vs_time
 
 BLUE, RED, INK = "#1F5FA8", "#C4401F", "#1E2329"
@@ -384,6 +386,104 @@ def draw_cv(ax, items, st: Style, quantity="C", looks=None):
         ax2.yaxis.set_label_position("right")
 
 
+def draw_kinetics(ax, items, st: Style, quantity="dQ", looks=None):
+    """Switched charge, polarization or fraction against the write width. items: [(legend text, Kinetics), ...]"""
+    _, _, lab, unit = next(q for q in fk.QUANTITIES if q[0] == quantity)
+    looks = looks or curve_colors(PALETTES["Default"], len(items))
+    size, n = st.line_lw * 2.6 + 1, 4 if st.label_pt > 14 else 6
+    lo, hi, top = [], [], [0]
+    for (label, r), (color, ls) in zip(items, looks):
+        if quantity not in r.series:
+            continue
+        y, bad = r.series[quantity], np.array([p.bad for p in r.pulses])
+        ax.plot(r.width, y, color=color, ls=ls, lw=st.line_lw * 0.7, label="_")
+        for part, face in ((~bad, color), (bad, "white")):
+            ax.plot(r.width[part], y[part], ls="", marker="o", ms=size, mec=color, mfc=face, mew=st.line_lw * 0.8,
+                    label=label if face == color else "_")
+        lo.append(r.width.min()), hi.append(r.width.max()), top.append(np.max(y))
+    ax.set_xscale("log")
+    lab = "$P_{sw}$" if lab == "Psw" else lab
+    _dress(ax, st, "Write width (s)", lab + (f" ({unit})" if unit else ""), ny=n)
+    decades = np.log10(max(hi, default=1) / min(lo, default=0.1))
+    ax.xaxis.set_major_locator(LogLocator(numticks=max(4, min(n + 1, int(decades) + 2))))
+    ax.tick_params(axis="x", which="minor", direction="in", width=st.frame_lw * 0.5, length=max(2, st.tick_pt * 0.2))
+    if lo:
+        ax.set_xlim(min(lo) / 2, max(hi) * 2)
+    ax.set_ylim(0, max(top) * 1.1 or 1)
+    _apply(ax, "x", "kin_w", "s", st)
+    _apply(ax, "y", f"kin_{quantity}", unit, st)
+
+
+def draw_reads(ax, r, st: Style, view="diff", looks=None):
+    """The reads after every write pulse, colored by write width. looks: one per pulse. At most 7 widths in the legend."""
+    nx, ux, fx, ny, uy, fy, curves, second = fk.curves(r, view)
+    looks = looks or curve_colors(PALETTES["Viridis"], len(curves), True)
+    k = len(curves)
+    named = set(np.unique(np.linspace(0, k - 1, min(k, 6 if second is None else 5)).round().astype(int)))
+    lw = st.line_lw * (0.75 if k > 12 else 1)
+    for i, ((p, x, y), (color, ls)) in enumerate(zip(curves, looks)):
+        ax.plot(x * fx, y * fy, color=color, ls=ls, lw=lw, label=ks.show_width(p.width) if i in named else "_")
+    if second is not None:
+        ax.plot(second[0] * fx, second[1] * fy, color=INK, ls=(0, (4, 1.5)), lw=st.line_lw, label="Read 2")
+    n = 4 if st.label_pt > 14 else 6
+    ax.margins(x=0, y=0.06)
+    _dress(ax, st, f"{nx} ({ux})", f"{ny} ({uy})", nx=n, ny=n)
+    ax.autoscale_view()
+    if view != "diffV":
+        ax.set_xlim(0, max(x[-1] for _, x, _ in curves) * fx)
+    _apply(ax, "x", "kin_V" if view == "diffV" else "kin_t", ux, st, fx)
+    _apply(ax, "y", f"kin_{view.rstrip('V')}", uy, st, fy)
+
+
+def draw_waveform(ax, runs, st: Style, field="V", channel="both", from_zero=False, looks=None):
+    """Voltage or current as saved. runs: [(legend text, Waveform), ...]. One run: channel 1 and 2 in two colors, and gray
+    where nothing was saved. Several runs: one color per run, averaged, because millions of points cannot be drawn."""
+    one = len(runs) == 1
+    shift = [w.t[0] if from_zero else 0.0 for _, w in runs]
+    end = max(w.t[-1] - s for (_, w), s in zip(runs, shift))
+    ft, ut = (1e6, "µs") if end < 1e-3 else _time_unit(max(end, 5e-3))
+    lines, length = [], end - min(w.t[0] - s for (_, w), s in zip(runs, shift))
+    for i, ((label, w), s) in enumerate(zip(runs, shift)):
+        data, other = (w.V, w.I)[field == "I"], next((c for c in "21" if c != w.drive and c in w.I), w.drive)
+        if one:
+            chs = [c for c in data if channel == "both" or c == (w.drive if field == "V" else channel)] or list(data)[:1]
+        else:
+            chs = [w.drive if field == "V" else channel if channel in data else other]
+        for c in chs:
+            t, y = fk.segments(w, data[c], None if one else 400)
+            color, ls = ((st.p_color if c == "1" else st.j_color), "-") if one else looks[i]
+            lines.append((t - s, y, color, ls, f"Ch{c}" if one else label))
+        if one:
+            for a, b in w.gaps:
+                ax.axvspan((a - s) * ft, (b - s) * ft, color=PULSE, lw=0, zorder=0)
+                if field == "V" and b - a > 0.15 * length:
+                    ax.text(((a + b) / 2 - s) * ft, 0.5, "not saved", transform=ax.get_xaxis_transform(), ha="center",
+                            va="center", fontsize=st.tick_pt * 0.9, color="#5B6470", clip_on=True)
+    fy, uy = (1, "V") if field == "V" else _current_unit(np.concatenate([y for _, y, *_ in lines]))
+    named = set(np.unique(np.linspace(0, len(lines) - 1, min(len(lines), 6)).round().astype(int)))
+    ax.axhline(0, color="#8D95A0", lw=0.8, zorder=1)
+    for i, (t, y, color, ls, label) in enumerate(lines):
+        ax.plot(t * ft, y * fy, color=color, ls=ls, lw=st.line_lw * (1 if len(lines) <= 12 else 0.75),
+                label=label if i in named else "_")
+    ax.margins(x=0.02, y=0.08)
+    n = 4 if st.label_pt > 14 else 6
+    _dress(ax, st, f"Time ({ut})", f"{field} ({uy})", nx=n, ny=n)
+    _apply(ax, "x", "kin_wt", ut, st, ft)
+    _apply(ax, "y", f"kin_w{field}", uy, st, fy)
+
+
+def waveform_figure(runs, st: Style, field="V", **kw) -> Figure:
+    return _single(st, lambda ax: draw_waveform(ax, runs, st, field, **kw))
+
+
+def kinetics_figure(items, st: Style, quantity="dQ", looks=None) -> Figure:
+    return _single(st, lambda ax: draw_kinetics(ax, items, st, quantity, looks))
+
+
+def reads_figure(r, st: Style, view="diff", looks=None) -> Figure:
+    return _single(st, lambda ax: draw_reads(ax, r, st, view, looks))
+
+
 def cv_figure(items, st: Style, quantity="C", looks=None) -> Figure:
     return _single(st, lambda ax: draw_cv(ax, items, st, quantity, looks))
 
@@ -418,6 +518,12 @@ def _time_unit(t_end):
 def _current_unit(y):
     m = np.nanmax(np.abs(y)) if y.size else 0
     return (1e3, "mA") if m >= 1e-4 else (1e6, "µA") if m >= 1e-7 else (1e9, "nA")
+
+
+def charge_unit(y):
+    """For charge in µC"""
+    m = np.nanmax(np.abs(y)) if y.size else 0
+    return (1, "µC") if m >= 1 else (1e3, "nC") if m >= 1e-4 else (1e6, "pC")
 
 
 def _train(ax, table, field, names, st, width_s, delay_s):
@@ -470,11 +576,12 @@ def draw_transient(axes, table, st: Style, order="PUND", pair="PU", width_s=None
     for ax, field, color in zip(axes, "VIP", (INK, st.j_color, st.p_color)):
         t, y = pulse_vs_time(s, field)
         ft, ut = _time_unit(t[-1])
-        fy, uy = {"V": (1, "V"), "P": (1, "µC/cm²")}.get(field) or _current_unit(y)
+        fy, uy = {"V": (1, "V"), "P": charge_unit(y) if table.charge else (1, "µC/cm²")}.get(field) or _current_unit(y)
         ax.axhline(0, color="#8D95A0", lw=0.8)
         ax.plot(t * ft, y * fy, color=color, lw=st.line_lw)
         ax.margins(x=0.02, y=0.08)
         n = 4 if st.label_pt > 14 else 6
+        field = "Q" if field == "P" and table.charge else field
         _dress(ax, st, f"Time ({ut})", f"{field} ({uy})", nx=n, ny=n)
         _apply(ax, "x", "dhm_t", ut, st, ft)
         _apply(ax, "y", f"dhm_{field}", uy, st, fy)

@@ -51,3 +51,45 @@ Name: "{autodesktop}\FerroView"; Filename: "{app}\FerroView.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\FerroView.exe"; Description: "{cm:LaunchProgram,FerroView}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ Only one FerroView on a PC. Setup itself replaces an older version in the same folder. The code below removes an older one
+  that is somewhere else: in another folder, or installed for all users while this one is for the current user (or the
+  other way round). The settings of FerroView are not touched. }
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7B0B6A0E-5B0C-4D0C-9A53-3C1F6E2D8F41}_is1';
+
+function RemoveOther(Root: Integer): String;
+var
+  Folder, Exe, Version: String;
+  Code, I: Integer;
+begin
+  Result := '';
+  if not RegQueryStringValue(Root, UninstallKey, 'Inno Setup: App Path', Folder) then
+    Exit;
+  if CompareText(RemoveBackslash(Folder), RemoveBackslash(ExpandConstant('{app}'))) = 0 then
+    Exit;
+  if not RegQueryStringValue(Root, UninstallKey, 'UninstallString', Exe) then
+    Exit;
+  Exe := RemoveQuotes(Exe);
+  if not FileExists(Exe) then
+    Exit;
+  RegQueryStringValue(Root, UninstallKey, 'DisplayVersion', Version);
+  Log('Removing FerroView ' + Version + ' in ' + Folder);
+  if ShellExec('', Exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+    for I := 1 to 60 do
+    begin
+      if not FileExists(Exe) then
+        Exit;
+      Sleep(500);
+    end;
+  Result := 'FerroView ' + Version + ' is still installed in ' + Folder + ' and could not be removed.' + #13#10 + #13#10 +
+    'Close FerroView, uninstall it in the Windows settings under Apps, then run this setup again.';
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := RemoveOther(HKCU);
+  if Result = '' then
+    Result := RemoveOther(HKLM64);
+end;

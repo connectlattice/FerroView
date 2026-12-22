@@ -3,9 +3,12 @@
 """FerroView (PUND, DHM, endurance, C-V): desktop interface. Start with:  python app.py"""
 from __future__ import annotations
 
+import html
 import json
 import re
+import shutil
 import sys
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,7 +19,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxyFactory, QNetw
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QMainWindow, QMenu, QMenuBar, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
+    QListWidget, QMainWindow, QMenu, QMenuBar, QMessageBox, QProgressDialog, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 import matplotlib
@@ -27,19 +30,24 @@ from matplotlib.figure import Figure
 
 import fe_colors as fc
 import fe_export as fx
+import fe_keithley as kd
+import fe_kinetics as fk
 import fe_plots as pp
+import fe_split as ks
 from fe_core import (CV_PARAMETERS, CV_QUANTITIES, ENDURANCE, PARAMETERS, SUPPORTED, DataError, Options, load_file, process, save_cv_csv, save_loop_csv,
                      save_summary_csv, save_workbook)
 
 APP = "FerroView"
-VERSION = "1.9"
+VERSION = "1.10"
 COPYRIGHT = "Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors"
 WEBSITE = "https://connectlattice.net"
+EMAIL = "shahbazafzal2216@gmail.com"
+MANUAL = "FerroView_Manual.pdf"
 SOURCE = "https://github.com/connectlattice/FerroView"
 RELEASES = "https://api.github.com/repos/connectlattice/FerroView/releases?per_page=20"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))    # also right inside the .exe
 STRIP = "#1B7F45"                      # green of the title strip
-OWN_TAB = {"FM": 4, "CV": 5}          # kinds of data with a tab of their own
+OWN_TAB = {"FM": 4, "CV": 5, "KIN": 6}          # kinds of data with a tab of their own
 SHOW = (("P–E and J–E, two plots", "split"), ("P–E and J–E, one plot", "both"), ("P–E only", "P"), ("J–E only", "J"))
 AMBER, REDTXT, GREEN = QColor("#8A5A00"), QColor("#B3261E"), QColor("#1E6B3C")
 
@@ -345,9 +353,12 @@ class AxesDialog(QDialog):
     """Range, increment and minor ticks of the axes in the visible plot. Changes show at once."""
     NAMES = {"E": "E", "P": "P", "J": "J", "train_t": "Time, pulse trains", "train_V": "V, voltage train",
              "train_I": "I, current train", "pair_t": "Time, pulse comparison", "pair_I": "I, pulse comparison",
-             "dhm_t": "Time", "dhm_V": "V", "dhm_I": "I", "dhm_P": "P", "fm_N": "Cycles"}
+             "dhm_t": "Time", "dhm_V": "V", "dhm_I": "I", "dhm_P": "P", "dhm_Q": "Q", "fm_N": "Cycles"}
     NAMES |= {f"fm_{key}": menu for key, menu, *_ in ENDURANCE}
     NAMES |= {"cv_V": "V", "cv_E": "E"} | {f"cv_{key}": menu for key, menu, *_ in CV_QUANTITIES}
+    NAMES |= {"kin_w": "Write width", "kin_t": "Time", "kin_V": "V", "kin_reads": "I", "kin_diff": "I₁ − I₂", "kin_charge": "ΔQ during the read",
+              "kin_wt": "Time", "kin_wV": "V", "kin_wI": "I"}
+    NAMES |= {f"kin_{key}": menu for key, menu, *_ in fk.QUANTITIES}
 
     def __init__(self, win):
         super().__init__(win)
@@ -399,7 +410,7 @@ class AxesDialog(QDialog):
             self.build(now)
             self.shown = key
         for n, (_, _, lo, hi, step) in now.items():
-            log = self.is_log(n, self.win.axis.get(n, pp.Axis()).alt)
+            log = n == "kin_w" or self.is_log(n, self.win.axis.get(n, pp.Axis()).alt)
             for w, value in zip(self.rows[n][:3], (lo, hi, step)):
                 w.setPlaceholderText("" if w is self.rows[n][2] and log else f"{value:.4g}")
             self.rows[n][2].setEnabled(not log)
@@ -435,7 +446,7 @@ class AxesDialog(QDialog):
             minor.valueChanged.connect(self.apply)
             self.grid.addWidget(minor, r, 4)
             scale = QComboBox()
-            scale.addItems({"J": ["Linear", "Log |J|"], "fm_N": ["Log", "Linear"], "cv_tan": ["Linear", "Log"]}.get(n, ["Linear"]))
+            scale.addItems({"J": ["Linear", "Log |J|"], "fm_N": ["Log", "Linear"], "cv_tan": ["Linear", "Log"], "kin_w": ["Log"]}.get(n, ["Linear"]))
             scale.setCurrentIndex(int(self.is_log(n, False) if n == "cv_tan" else a.alt))
             scale.currentIndexChanged.connect(self.apply)
             self.grid.addWidget(scale, r, 5)
@@ -451,7 +462,7 @@ class AxesDialog(QDialog):
                     self.win.tan_log.click()
                     return self.apply()
                 alt = False
-            log = self.is_log(n, alt)
+            log = n == "kin_w" or self.is_log(n, alt)
             for w, what in ((lo, "From"), (hi, "To"), (step, "Increment")):
                 v = to_float(w.text()) if w.text().strip() else None
                 if w.text().strip() and v is None:
@@ -507,7 +518,7 @@ class Calculator(QDialog):
                 ("Circular pad", (("d", "Diameter", "µm", 2 * (area / 3.141592653589793) ** 0.5), ("A", "Area", "µm²", area))),
                 ("Field and voltage", (("t", "Film thickness", "nm", thick), ("V", "Voltage", "V", thick / 10),
                                        ("E", "Field", "MV/cm", 1))),
-                ("Permittivity (uses the area and thickness above)",
+                ("Permittivity, with this area and thickness",
                  (("C", "Capacitance", "pF", 8.8541878e-3 * 20 * area / thick), ("eps", "εr", "", 20))),
                 ("Triangular pulse", (("r", "Rise time = fall time", "µs", 35), ("fr", "Equivalent triangle frequency", "kHz", 1000 / 140)))):
             box = QGroupBox(title)
@@ -516,6 +527,7 @@ class Calculator(QDialog):
                 w = QLineEdit(f"{value:.6g}")
                 w.textEdited.connect(lambda _, k=key: self.changed(k))
                 self.f[key] = w
+                w.setMinimumWidth(120)            # room for every digit
                 g.addWidget(QLabel(name), r, 0)
                 g.addWidget(w, r, 1)
                 g.addWidget(QLabel(unit), r, 2)
@@ -596,6 +608,862 @@ class HeaderDialog(QDialog):
             self.t.setRowHidden(r, not any(text.lower() in self.t.item(r, c).text().lower() for c in (0, 1)))
 
 
+class PulseTable(QTableWidget):
+    """Ctrl+V pastes a column of values, Delete clears the selected ones."""
+    def __init__(self, rows, cols, dialog):
+        super().__init__(rows, cols)
+        self.dialog = dialog
+
+    def keyPressEvent(self, e):
+        if e.matches(QKeySequence.Paste):
+            self.dialog.paste(QApplication.clipboard().text())
+        elif e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            for i in self.selectedItems():
+                if i.column():
+                    i.setText("")
+        else:
+            super().keyPressEvent(e)
+
+
+class WaveformDialog(QDialog):
+    """The pulses of a Keithley test: voltages, times, which pulses were saved, and the sweep of the write width."""
+    COLUMNS = ("Saved", "Voltage (V)", "Rise", "Width", "Fall", "Delay after")
+
+    def __init__(self, parent, settings, name="", saved=("Read 1", "Read 2")):
+        super().__init__(parent)
+        self.setWindowTitle("Waveform")
+        self.resize(740, 680)
+        self.settings, self.busy = settings, True
+        v = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.name = QComboBox(editable=True)
+        self.name.setInsertPolicy(QComboBox.NoInsert)
+        self.name.lineEdit().setPlaceholderText("Name, for example HZO 3 V")
+        self.name.setMinimumWidth(260)
+        self.name.activated.connect(lambda i: self.load(self.name.itemText(i)))
+        self.b_delete = QPushButton("Delete")
+        self.b_delete.clicked.connect(self.delete)
+        top.addWidget(QLabel("Waveform"))
+        top.addWidget(self.name)
+        top.addWidget(self.b_delete)
+        b_in, b_out = QPushButton("Import…"), QPushButton("Export…")
+        b_in.setToolTip("Load waveforms from a file, for example from another computer")
+        b_out.setToolTip("Save this waveform to a file. FerroView also remembers every saved waveform by itself.")
+        b_in.clicked.connect(self.import_file)
+        b_out.clicked.connect(self.export_file)
+        top.addWidget(b_in)
+        top.addWidget(b_out)
+        top.addStretch(1)
+        v.addLayout(top)
+        self.canvas = FigureCanvasQTAgg(Figure(figsize=(7, 2.3), dpi=96))
+        self.canvas.setMinimumHeight(200)
+        v.addWidget(self.canvas, 1)
+        v.addWidget(QLabel("Enter the pulses as in your 4200A test, and tick the ones that were saved. Type times like 100 ns or 1 ms. "
+                           "Numbers without a unit are µs.", wordWrap=True))
+        line = QHBoxLayout()
+        self.before = QLineEdit(placeholderText="for example 10 µs")
+        self.before.setMaximumWidth(150)
+        self.before.editingFinished.connect(lambda: self.tidy(self.before))
+        self.before.textChanged.connect(lambda: self.busy or self.draw())
+        line.addWidget(QLabel("Delay before the first pulse"))
+        line.addWidget(self.before)
+        line.addStretch(1)
+        v.addLayout(line)
+        self.t = PulseTable(len(ks.PULSES), len(self.COLUMNS), self)
+        self.t.setHorizontalHeaderLabels(self.COLUMNS)
+        self.t.setVerticalHeaderLabels(ks.PULSES)
+        self.t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        for r in range(4):
+            for c in range(6):
+                item = QTableWidgetItem("")
+                if c == 0:
+                    item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+                    item.setCheckState(Qt.Checked if ks.PULSES[r] in saved else Qt.Unchecked)
+                elif (r, c) == (1, 3):
+                    item.setFlags(Qt.NoItemFlags)
+                    item.setText("sweep")
+                self.t.setItem(r, c, item)
+        self.t.setFixedHeight(self.t.horizontalHeader().sizeHint().height() + 4 * self.t.rowHeight(0) + 6)
+        self.t.itemChanged.connect(self.changed)
+        v.addWidget(self.t)
+        box = QGroupBox("Sweep of the write width (can be changed for every set of files)")
+        g = QGridLayout(box)
+        self.first, self.last = QLineEdit(placeholderText="for example 100 ns"), QLineEdit(placeholderText="for example 10 ms")
+        self.n = QSpinBox(minimum=1, maximum=5000, value=1)
+        self.spacing = QComboBox()
+        self.spacing.addItems(ks.SPACINGS)
+        for c, (text, w) in enumerate((("First width", self.first), ("Last width", self.last), ("Number of files", self.n),
+                                       ("Steps", self.spacing))):
+            g.addWidget(QLabel(text), 0, c)
+            g.addWidget(w, 1, c)
+        self.list = QLabel(wordWrap=True)
+        g.addWidget(self.list, 2, 0, 1, 4)
+        for w in (self.first, self.last):
+            w.editingFinished.connect(lambda w=w: self.tidy(w))
+            w.textChanged.connect(self.show_sweep)
+        self.n.valueChanged.connect(self.show_sweep)
+        self.spacing.currentIndexChanged.connect(self.show_sweep)
+        v.addWidget(box)
+        self.note = QLabel(wordWrap=True)
+        v.addWidget(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        save = bb.addButton("Save waveform", QDialogButtonBox.ActionRole)
+        save.setObjectName("primary")
+        save.clicked.connect(self.save)
+        bb.rejected.connect(self.reject)
+        for b in (*bb.buttons(), self.b_delete, b_in, b_out):
+            b.setAutoDefault(False)
+        v.addWidget(bb)
+        self.saved_name = None
+        self.fill_names(name)
+        self.busy = False
+        if name in self.stored(settings):
+            self.load(name)
+        self.show_sweep()
+        self.draw()
+
+    @staticmethod
+    def stored(settings):
+        """All saved waveforms: {name: waveform}"""
+        try:
+            out = json.loads(settings.value("waveforms", "") or "{}")
+            return {k: w for k, w in out.items() if set(ks.PULSES) <= set(w["pulses"]) and w.get("n")}
+        except (ValueError, AttributeError, KeyError, TypeError):
+            return {}
+
+    def fill_names(self, current=""):
+        self.name.clear()
+        self.name.addItems(sorted(self.stored(self.settings), key=str.lower))
+        self.name.setCurrentIndex(self.name.findText(current) if current else -1)
+        self.name.setEditText(current)
+        self.b_delete.setEnabled(self.name.count() > 0)
+
+    def paste(self, text):
+        """Values copied from Excel, rows and columns."""
+        cells = self.t.selectedIndexes()
+        if cells:
+            top, left = min(i.row() for i in cells), max(1, min(i.column() for i in cells))
+            for r, line in enumerate(text.replace("\r\n", "\n").rstrip("\n").split("\n")[:4 - top], top):
+                for c, part in enumerate(line.split("\t")[:6 - left], left):
+                    if (r, c) != (1, 3):
+                        self.t.item(r, c).setText(part.strip())
+
+    @staticmethod
+    def time(text):
+        """(understood, seconds). Zero is a valid rise time or delay."""
+        if not text.strip():
+            return True, None
+        if re.fullmatch(r"0+([.,]0*)?\s*([nuµμm]?s)?", text.strip(), re.I):
+            return True, 0.0
+        x = ks.parse_width(text)
+        return x is not None, x
+
+    def changed(self, item):
+        if self.busy:
+            return
+        c, text = item.column(), item.text()
+        self.busy = True
+        self.say("")
+        if c == 1:
+            x = to_float(text) if text.strip() else None
+            if text.strip() and x is None:
+                self.say(f"“{text}” is not a voltage.", REDTXT)
+            item.setText("" if x is None else f"{x:g}")
+        elif c > 1:
+            ok, x = self.time(text)
+            if not ok:
+                self.say(f"“{text}” was not understood. Type for example 100 ns, 1 µs or 1 ms.", REDTXT)
+            item.setText("0" if x == 0 else ks.show_width(x))
+        self.busy = False
+        self.draw()
+
+    def tidy(self, w):
+        ok, x = self.time(w.text())
+        if ok and x is not None:
+            w.setText("0" if x == 0 else ks.show_width(x))
+
+    def widths(self):
+        a, b = ks.parse_width(self.first.text()), ks.parse_width(self.last.text())
+        if self.spacing.currentIndex() == 0:
+            return [a, b] if a and b else []
+        return ks.sweep(a, b, self.n.value(), self.spacing.currentText()) if a and b else []
+
+    def show_sweep(self):
+        w = self.widths()
+        free = self.spacing.currentIndex() == 0
+        if not w:
+            self.list.setText("Type the first and the last width.")
+        elif free:
+            self.list.setText(f"{ks.show_width(w[0])} to {ks.show_width(w[1])}. The widths in between are read from the time "
+                              "column of the files, so they can have any steps.")
+        else:
+            some = [ks.show_width(x) for x in (w if len(w) <= 9 else w[:5] + w[-2:])]
+            if len(w) > 9:
+                some.insert(5, "…")
+            text = ", ".join(some)
+            if len(w) != self.n.value():
+                text = f"These steps give {len(w)} files, not {self.n.value()}: {text}"
+            self.list.setText(text)
+        bad = bool(w) and not free and len(w) != self.n.value()
+        self.list.setStyleSheet(f"color: {AMBER.name()};" if bad else "")
+
+    def values(self):
+        pulses = {}
+        for r, name in enumerate(ks.PULSES):
+            p = {"saved": self.t.item(r, 0).checkState() == Qt.Checked, "V": to_float(self.t.item(r, 1).text())}
+            for c, k in enumerate(ks.TIMES, 2):
+                p[k] = None if (r, c) == (1, 3) else self.time(self.t.item(r, c).text())[1]
+            pulses[name] = p
+        return {"name": self.name.currentText().strip(), "before": self.time(self.before.text())[1], "pulses": pulses, "first": ks.parse_width(self.first.text()),
+                "last": ks.parse_width(self.last.text()), "n": self.n.value(), "spacing": self.spacing.currentText()}
+
+    def load(self, name):
+        wave = self.stored(self.settings).get(name)
+        if not wave:
+            return
+        self.busy = True
+        for r, key in enumerate(ks.PULSES):
+            p = wave["pulses"][key]
+            self.t.item(r, 0).setCheckState(Qt.Checked if p.get("saved") else Qt.Unchecked)
+            self.t.item(r, 1).setText("" if p.get("V") is None else f"{p['V']:g}")
+            for c, k in enumerate(ks.TIMES, 2):
+                if (r, c) != (1, 3):
+                    x = p.get(k)
+                    self.t.item(r, c).setText("0" if x == 0 else ks.show_width(x))
+        before = wave.get("before")
+        self.before.setText("0" if before == 0 else ks.show_width(before))
+        self.first.setText(ks.show_width(wave.get("first")))
+        self.last.setText(ks.show_width(wave.get("last")))
+        self.n.setValue(int(wave["n"]))
+        self.spacing.setCurrentIndex(max(0, self.spacing.findText(wave.get("spacing", ""))))
+        self.name.setEditText(name)
+        self.busy = False
+        self.say("")
+        self.show_sweep()
+        self.draw()
+
+    def complete(self):
+        """The waveform if everything needed is there, else None and a message."""
+        w = self.values()
+        write, missing = w["pulses"]["Write"], []
+        if not w["name"]:
+            missing.append("a name")
+        if write["rise"] is None or write["fall"] is None:
+            missing.append("the rise and fall time of the write pulse")
+        if not w["first"] or not w["last"]:
+            missing.append("the first and the last width")
+        if not (w["pulses"]["Read 1"]["saved"] and w["pulses"]["Read 2"]["saved"]):
+            missing.append("both read pulses ticked as saved, because the switched charge is Read 1 − Read 2")
+        if self.spacing.currentIndex() and len(self.widths()) != w["n"] and w["first"] and w["last"]:
+            missing.append("a number of files that fits the steps")
+        if missing:
+            self.say("Still needed: " + ", ".join(missing) + ".", REDTXT)
+            return None
+        return w
+
+    def export_file(self):
+        w = self.complete()
+        if w is None:
+            return
+        name = re.sub(r'[<>:"/\\|?*]', "_", w["name"])
+        p, _ = QFileDialog.getSaveFileName(self, "Export waveform", str(Path(self.settings.value("split_dir", "")) / f"{name}.waveform.json"),
+                                           "FerroView waveform (*.json)")
+        if p:
+            try:
+                Path(p).write_text(json.dumps({"FerroView waveforms": [w]}, indent=1, ensure_ascii=False), encoding="utf-8")
+                self.say(f"Exported to {p}", GREEN)
+            except OSError as e:
+                self.say(f"Could not be saved: {e.strerror or e}", REDTXT)
+
+    def import_file(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Import waveform", self.settings.value("split_dir", ""), "FerroView waveform (*.json)")
+        if not p:
+            return
+        try:
+            data = json.loads(Path(p).read_text(encoding="utf-8"))
+            waves = [ks.clean_wave(w) for w in data["FerroView waveforms"]]
+            if not waves:
+                raise DataError("This file has no waveform.")
+        except (OSError, ValueError, KeyError, TypeError, DataError) as e:
+            QMessageBox.warning(self, APP, f"{Path(p).name}: {e if isinstance(e, DataError) else 'This is not a FerroView waveform file.'}")
+            return
+        everything = self.stored(self.settings)
+        same = [w["name"] for w in waves if w["name"] in everything and everything[w["name"]] != w]
+        if same and QMessageBox.question(self, APP, f"Replace the saved waveform “{same[0]}”"
+                                         + (f" and {len(same) - 1} more" if len(same) > 1 else "") + "?") != QMessageBox.Yes:
+            return
+        everything |= {w["name"]: w for w in waves}
+        self.settings.setValue("waveforms", json.dumps(everything))
+        self.saved_name = waves[0]["name"]
+        self.fill_names(self.saved_name)
+        self.load(self.saved_name)
+        self.say(f"Imported and saved: {', '.join(w['name'] for w in waves)}", GREEN)
+
+    def save(self):
+        w = self.complete()
+        if w is None:
+            return
+        everything = self.stored(self.settings)
+        if w["name"] in everything and self.saved_name != w["name"] and everything[w["name"]] != w and QMessageBox.question(
+                self, APP, f"Replace the saved waveform “{w['name']}”?") != QMessageBox.Yes:
+            return
+        everything[w["name"]] = w
+        self.settings.setValue("waveforms", json.dumps(everything))
+        self.saved_name = w["name"]
+        self.fill_names(w["name"])
+        self.say(f"Saved. Choose “{w['name']}” under Kinetics → 2. Process text files.", GREEN)
+
+    def delete(self):
+        name, everything = self.name.currentText().strip(), self.stored(self.settings)
+        if name in everything and QMessageBox.question(self, APP, f"Delete the waveform “{name}”?") == QMessageBox.Yes:
+            del everything[name]
+            self.settings.setValue("waveforms", json.dumps(everything))
+            self.fill_names()
+
+    def say(self, text, color=None):
+        self.note.setText(text)
+        self.note.setStyleSheet(f"color: {color.name()};" if color else "")
+
+    def draw(self):
+        """The four pulses side by side. Not to scale in time: a write can be a million times longer than a read."""
+        fig = self.canvas.figure
+        fig.clear()
+        ax = fig.add_axes([0.01, 0.02, 0.98, 0.96])
+        now = self.values()
+        pulses, gap = now["pulses"], 1.15
+        size = max([abs(p["V"]) for p in pulses.values() if p["V"]] or [1])
+        def delay(x, seconds):
+            if seconds:
+                ax.text(x + gap / 2, 0.05, ks.show_width(seconds), ha="center", va="bottom", fontsize=8, color="#5B6470")
+        delay(0, now["before"])
+        x = gap
+        ax.plot([0, 18.2], [0, 0], color="#C5CBD3", lw=1, zorder=0)
+        for name, p in pulses.items():
+            h = p["V"] / size if p["V"] else (0.8 if name == "Write" else -1)
+            flat = 3.6 if name == "Write" else 2.0
+            edge = 0.35
+            if p["width"] == 0:                  # triangle
+                edge, flat = 1.35, 0
+            xs, ys = [x, x + edge, x + edge + flat, x + 2 * edge + flat], [0, h, h, 0]
+            on = p["saved"]
+            ax.plot(xs, ys, color="#1F5FA8" if on else "#8A94A0", lw=2.2 if on else 1.5, ls="-" if on else (0, (3, 2)))
+            if on:
+                ax.fill(xs, ys, color="#1F5FA8", alpha=0.14, lw=0)
+            up = 1 if h > 0 else -1
+            title = name if p["V"] is None else f"{name}, {p['V']:g} V"
+            ax.text(x + edge + flat / 2, h + 0.12 * up, title + ("" if on else "\n(not saved)"), ha="center",
+                    va="bottom" if up > 0 else "top", fontsize=9, color="#1F2933" if on else "#5B6470")
+            ax.text(x + edge + flat / 2, h * 0.45, "sweep" if name == "Write" else "" if flat == 0 else ks.show_width(p["width"]), ha="center",
+                    va="center", fontsize=9, color="#1E6B3C" if name == "Write" else "#1F2933")
+            x += flat + 2 * edge
+            delay(x, p["delay"])
+            x += gap
+        ax.set(xlim=(0, 18.2), ylim=(-1.75, 1.75))
+        ax.axis("off")
+        self.canvas.draw_idle()
+
+
+class ProcessDialog(QDialog):
+    """Finds or asks for the write pulse of every text file, saves it at the top of the file and shows the kinetics."""
+    def __init__(self, win, paths):
+        super().__init__(win)
+        paths = [Path(p) for p in paths]
+        self.setWindowTitle("Process text files")
+        self.resize(720, 720)
+        self.win, self.paths, self.busy = win, paths, True
+        runs = {p: ks.read_sheet(p) for p in paths}
+        by_run = len(set(runs.values())) == len(paths)                 # run numbers go on over several Excel files: one sweep
+        self.sheets = [(p, p.stem) for p in sorted(paths, key=lambda p: ks._natural(runs[p] if by_run else p.stem))]
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel(f"Folder: <b>{html.escape(str(paths[0].parent))}</b>", wordWrap=True, textFormat=Qt.RichText))
+        self.kinds = self.detect()
+        text, ok = self.found()
+        found = QLabel(text, wordWrap=True)
+        found.setStyleSheet(f"color: {(GREEN if ok else AMBER).name()}; font-weight: 600;")
+        v.addWidget(found)
+        line = QHBoxLayout()
+        self.auto, self.manual = QRadioButton("Automatic: FerroView finds the write widths"), QRadioButton("Manual: I enter them")
+        for w in (self.auto, self.manual):
+            line.addWidget(w)
+        line.addStretch(1)
+        v.addLayout(line)
+
+        # automatic, with the waveform
+        self.wave = QComboBox()
+        self.wave.setMinimumWidth(200)
+        self.wave.currentIndexChanged.connect(self.wave_chosen)
+        self.b_edit = QPushButton("Create or edit…")
+        self.b_edit.clicked.connect(self.edit_wave)
+        self.b_fill = QPushButton("Fill the table")
+        self.b_fill.setToolTip("Voltage and widths of all files. The widths are checked against the time column.")
+        self.b_fill.clicked.connect(self.fill_from_wave)
+        self.fit = QLabel(wordWrap=True)
+        self.box_wave = QWidget()
+        g = QGridLayout(self.box_wave)
+        g.setContentsMargins(0, 0, 0, 0)
+        for c, w in enumerate((QLabel("Waveform"), self.wave, self.b_edit)):
+            g.addWidget(w, 0, c)
+        g.setColumnStretch(4, 1)
+        g.addWidget(self.fit, 1, 0, 1, 5)
+        # the sweep of these files: one waveform serves all write voltages
+        self.s_volts, self.s_first, self.s_last = QLineEdit(placeholderText="type it"), QLineEdit(), QLineEdit()
+        self.s_volts.setToolTip("The write voltage is not in the files, so it is asked for every time.")
+        self.s_n = QSpinBox(minimum=1, maximum=5000)
+        line = QHBoxLayout()
+        for text, w, wide in (("Write voltage (V)", self.s_volts, 70), ("First width", self.s_first, 80), ("Last width", self.s_last, 80),
+                              ("Files", self.s_n, 70)):
+            w.setFixedWidth(wide)
+            line.addWidget(QLabel(text))
+            line.addWidget(w)
+        line.addWidget(self.b_fill)
+        line.addStretch(1)
+        g.addLayout(line, 2, 0, 1, 5)
+        v.addWidget(self.box_wave)
+
+        # automatic, from the gap after a saved pre-pole
+        self.ramp = QLineEdit(win.settings.value("split_ramp", ""), placeholderText="for example 100 ns")
+        self.ramp.setMaximumWidth(140)
+        self.find = QPushButton("Find widths in the file")
+        self.find.setToolTip("Works when the pre-pole pulse is saved too: the time gap before Read 1 gives the write width.")
+        self.find.clicked.connect(self.find_widths)
+        self.box_find = QWidget()
+        g = QGridLayout(self.box_find)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.addWidget(QLabel("Or without a waveform: write rise time = fall time"), 0, 0)
+        g.addWidget(self.ramp, 0, 1)
+        g.addWidget(self.find, 0, 2)
+        g.setColumnStretch(3, 1)
+        v.addWidget(self.box_find)
+
+        self.volts = QLineEdit(placeholderText="for example 3")
+        self.volts.setMaximumWidth(140)
+        b = QPushButton("Apply to all files")
+        b.clicked.connect(self.apply_volts)
+        self.volts.returnPressed.connect(self.apply_volts)
+        self.box_volts = QWidget()
+        g = QGridLayout(self.box_volts)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.addWidget(QLabel("Write voltage (V)"), 0, 0)
+        g.addWidget(self.volts, 0, 1)
+        g.addWidget(b, 0, 2)
+        g.setColumnStretch(3, 1)
+        v.addWidget(self.box_volts)
+
+        # manual
+        self.unit = QComboBox()
+        self.unit.addItems(list(ks.UNITS))
+        self.unit.setCurrentText("µs")
+        self.box_manual = QWidget()
+        g = QGridLayout(self.box_manual)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.addWidget(QLabel("Widths without a unit are in"), 0, 0)
+        g.addWidget(self.unit, 0, 1)
+        g.addWidget(QLabel("Type the widths in the table. Or copy the list in Excel, click the first width here and press Ctrl+V. "
+                           "Use the flat-top width, without rise and fall time.", wordWrap=True), 1, 0, 1, 3)
+        g.setColumnStretch(2, 1)
+        v.addWidget(self.box_manual)
+        self.t = PulseTable(len(self.sheets), 3, self)
+        self.t.setHorizontalHeaderLabels(["File", "Write voltage (V)", "Write width"])
+        self.t.verticalHeader().hide()
+        self.t.setAlternatingRowColors(True)
+        self.t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.values = []                      # [voltage, width] of every row
+        for r, (path, name) in enumerate(self.sheets):
+            item = QTableWidgetItem(name)
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            self.t.setItem(r, 0, item)
+            self.values.append(list(ks.read_info(path)))      # from the last time
+            for c in (1, 2):
+                self.t.setItem(r, c, QTableWidgetItem(self.shown(r, c)))
+        self.t.itemChanged.connect(self.changed)
+        v.addWidget(self.t, 1)
+        self.note = QLabel(wordWrap=True)
+        self.note.setMinimumHeight(self.note.fontMetrics().lineSpacing() * 3)
+        self.note.setAlignment(Qt.AlignTop)
+        v.addWidget(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        self.go = bb.addButton("Process", QDialogButtonBox.ActionRole)
+        self.go.setObjectName("primary")
+        self.go.clicked.connect(self.process)
+        bb.rejected.connect(self.reject)
+        for b in (*bb.buttons(), b, self.find, self.b_edit, self.b_fill):
+            b.setAutoDefault(False)           # Enter confirms a cell, it does not press a button
+        v.addWidget(bb)
+        self.busy = False
+        self.fill_waves(self.best_wave(win.settings.value("split_wave", "")))
+        manual = win.settings.value("split_manual", False, type=bool)
+        (self.manual if manual else self.auto).setChecked(True)
+        self.auto.toggled.connect(self.show_mode)
+        self.show_mode()
+        self.count()
+
+    def detect(self):
+        """Saved pulses of the first, the middle and the last file: {sheet: kind}. All files are checked when filling."""
+        n, out = len(self.sheets), {}
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        for r in sorted({0, n // 2, n - 1}):
+            path, name = self.sheets[r]
+            try:
+                out[name] = ks.look(*ks.read_table(path))[0]
+            except Exception as e:
+                out[name] = f"could not be read ({type(e).__name__})"
+        QApplication.restoreOverrideCursor()
+        return out
+
+    def found(self):
+        """(text, understood)"""
+        n, kinds = len(self.sheets), set(self.kinds.values())
+        start = f"{n} file{'s' if n != 1 else ''}. "
+        if len(kinds) == 1 and (pulses := ks.FOUND.get(min(kinds))):
+            return f"{start}{len(pulses)} saved pulses found: {', '.join(pulses)}.", True
+        if kinds <= set(ks.FOUND):
+            return start + "The saved pulses are not the same in all files: " + ", ".join(
+                f"{len(ks.FOUND[k])} in {name}" for name, k in self.kinds.items()) + ".", kinds == {"write", "gap"}
+        name, why = next((x for x in self.kinds.items() if x[1] not in ks.FOUND))
+        return f"{start}The pulses were not recognised in {name}: {why}. You can still see the waveform with Open files…", False
+
+    def pulse_count(self):
+        """Number of saved pulses, None if it differs or is unknown."""
+        kinds = set(self.kinds.values())
+        return len(ks.FOUND[min(kinds)]) if len(kinds) == 1 and min(kinds) in ks.FOUND else None
+
+    @staticmethod
+    def ticks(wave):
+        return sum(bool(p["saved"]) for p in wave["pulses"].values())
+
+    def best_wave(self, last):
+        """The waveform used last, unless other pulses were saved this time and exactly one waveform fits those."""
+        waves, n = WaveformDialog.stored(self.win.settings), self.pulse_count()
+        if n is None or last in waves and self.ticks(waves[last]) == n:
+            return last
+        fits = [k for k, w in waves.items() if self.ticks(w) == n]
+        return fits[0] if len(fits) == 1 else ""
+
+    def show_mode(self):
+        auto = self.auto.isChecked()
+        gap = bool({"gap", "write"} & set(self.kinds.values()))
+        self.box_wave.setVisible(auto)
+        self.box_find.setVisible(auto and gap)
+        self.box_volts.setVisible(not auto or gap)
+        self.box_manual.setVisible(not auto)
+        self.win.settings.setValue("split_manual", not auto)
+
+    def shown(self, r, c):
+        x = self.values[r][c - 1]
+        return show_number(x) if c == 1 else ks.show_width(x)
+
+    def read(self, text, c):
+        """(understood, value)"""
+        if not text.strip():
+            return True, None
+        x = to_float(text) if c == 1 else ks.parse_width(text, self.unit.currentText())
+        return x is not None, x
+
+    def ticked(self):
+        return [r for r in range(self.t.rowCount()) if self.t.item(r, 0).checkState() == Qt.Checked]
+
+    def put(self, r, c, x):
+        self.values[r][c - 1] = x
+        self.busy = True
+        self.t.item(r, c).setText(self.shown(r, c))
+        self.busy = False
+
+    def changed(self, item):
+        if self.busy:
+            return
+        r, c = item.row(), item.column()
+        if c:
+            ok, x = self.read(item.text(), c)
+            bad = item.text()
+            self.put(r, c, x if ok else self.values[r][c - 1])
+            if not ok:
+                self.say(f"“{bad}” was not understood. " + ("Type a number in volts." if c == 1 else
+                                                            "Type for example 100 ns, 10 µs or 1 ms."), REDTXT)
+                return
+        self.count()
+
+    def apply_volts(self):
+        ok, x = self.read(self.volts.text(), 1)
+        if not ok or x is None:
+            self.say("Type the write voltage first, for example 3.", REDTXT)
+            return
+        for r in range(self.t.rowCount()):
+            self.put(r, 1, x)
+        self.count()
+
+    def paste(self, text):
+        lines = [x.split("\t") for x in text.replace("\r\n", "\n").rstrip("\n").split("\n")]
+        cells = self.t.selectedIndexes()
+        if not text.strip() or not cells:
+            return
+        top, left = min(i.row() for i in cells), max(1, min(i.column() for i in cells))
+        room = self.t.rowCount() - top
+        if len(lines) > room:
+            self.say(f"Nothing was pasted: the list has {len(lines)} values, but only {room} files are left from "
+                     f"{self.t.item(top, 0).text()} on.", REDTXT)
+            return
+        new = []
+        for n, line in enumerate(lines):
+            for c, part in enumerate(line[:3 - left], left):
+                ok, x = self.read(part, c)
+                if not ok:
+                    self.say(f"Nothing was pasted: line {n + 1} of the list, “{part}”, is not a "
+                             f"{'voltage' if c == 1 else 'width'}. Copy only the values, without a title.", REDTXT)
+                    return
+                new.append((top + n, c, x))
+        for one in new:
+            self.put(*one)
+        self.count(f"Pasted {len(lines)} values into {self.t.item(top, 0).text()} to "
+                   f"{self.t.item(top + len(lines) - 1, 0).text()}. ")
+
+    def fill_waves(self, current=""):
+        names = sorted(WaveformDialog.stored(self.win.settings), key=str.lower)
+        self.wave.blockSignals(True)
+        self.wave.clear()
+        self.wave.addItems(["None", *names])
+        self.wave.setCurrentIndex(names.index(current) + 1 if current in names else 0)
+        self.wave.blockSignals(False)
+        self.wave_chosen()
+
+    def chosen(self):
+        """The waveform to use, or None."""
+        return WaveformDialog.stored(self.win.settings).get(self.wave.currentText()) if self.wave.currentIndex() > 0 else None
+
+    def wave_chosen(self):
+        w = self.chosen()
+        self.b_fill.setEnabled(w is not None)
+        self.win.settings.setValue("split_wave", w["name"] if w else "")
+        self.filled = None                    # the waveform the table was filled from
+        n, text = self.pulse_count(), ""
+        if w is None:
+            text = "Create the waveform you used in the Keithley, or choose a saved one."
+        elif n is not None and self.ticks(w) != n:
+            text = f"This waveform has {self.ticks(w)} saved pulses ticked, but the files have {n}."
+        self.fit.setText(text)
+        self.fit.setStyleSheet(f"color: {AMBER.name()};")
+        self.fit.setVisible(bool(text))
+        volts, widths = {v for v, _ in self.values}, [x for _, x in self.values]
+        if None not in widths:                # processed before: the sweep of these files
+            first, last, n = widths[0], widths[-1], len(widths)
+        else:
+            first, last, n = (w["first"], w["last"], w["n"]) if w else (None, None, len(self.sheets))
+        self.s_first.setText(ks.show_width(first))
+        self.s_last.setText(ks.show_width(last))
+        self.s_n.setValue(n)
+        if not self.s_volts.text().strip():
+            names = {ks.name_voltage(ks.read_sheet(p, "Source file")) for p, _ in (self.sheets[0], self.sheets[-1])}
+            known = volts if len(volts) == 1 and None not in volts else names if len(names) == 1 and None not in names else set()
+            self.s_volts.setText(show_number(known.pop()) if known else "")
+
+    def sweep_wave(self):
+        """The waveform with the voltage and the sweep of these files, None if something is missing."""
+        w = json.loads(json.dumps(self.chosen()))
+        volts, first, last = to_float(self.s_volts.text()), ks.parse_width(self.s_first.text()), ks.parse_width(self.s_last.text())
+        if volts is None:
+            self.say("Type the write voltage of these files. It is not saved in the Keithley file.", REDTXT)
+            self.s_volts.setFocus()
+            return None
+        if first is None or last is None:
+            self.say("Type the first and the last write width, for example 200 ns and 10 ms.", REDTXT)
+            return None
+        self.s_first.setText(ks.show_width(first))
+        self.s_last.setText(ks.show_width(last))
+        w["pulses"]["Write"]["V"] = volts
+        return w | {"first": first, "last": last, "n": self.s_n.value()}
+
+    def edit_wave(self):
+        kind = min(set(self.kinds.values()) & set(ks.FOUND), default="reads")
+        d = WaveformDialog(self, self.win.settings, self.wave.currentText() if self.wave.currentIndex() > 0 else "", ks.FOUND[kind])
+        if not self.chosen():
+            d.n.setValue(len(self.ticked()) or 1)
+        d.exec()
+        self.fill_waves(d.saved_name or self.wave.currentText())
+
+    def read_sheets(self, rows, fn):
+        """fn(column names, data) of every file, with a progress window. None if the user stops it."""
+        wait = QProgressDialog("Looking for the pulses…", "Cancel", 0, len(rows), self)
+        wait.setWindowTitle(APP)
+        wait.setWindowModality(Qt.WindowModal)
+        wait.setMinimumDuration(300)
+        out = []
+        for k, r in enumerate(rows):
+            wait.setValue(k)
+            QApplication.processEvents()
+            if wait.wasCanceled():
+                break
+            try:
+                out.append(fn(*ks.read_table(self.sheets[r][0])))
+            except Exception as e:
+                out.append(e)
+        stopped = wait.wasCanceled()
+        wait.close()
+        wait.deleteLater()
+        return None if stopped else out
+
+    def mismatch(self, w, n, rows):
+        d = len(rows) - n
+        ticked = "" if len(rows) == len(self.sheets) else f" ticked (of {len(self.sheets)})"
+        self.say("Nothing was filled, because the number of files does not match.", REDTXT)
+        QMessageBox.warning(self, APP, f"The number of files does not match.\n\n"
+                            f"Number of files you entered: {n}\n"
+                            f"Selected: {len(rows)} files{ticked}, {abs(d)} {'more' if d > 0 else 'fewer'}\n\n"
+                            "Nothing was filled. Correct the number of files, untick files that do not belong to "
+                            "this sweep, or select all text files of the sweep together.")
+
+    def fill_from_wave(self):
+        w = self.sweep_wave()
+        if w is None:
+            return
+        free = w["spacing"] == ks.SPACINGS[0]
+        widths = None if free else ks.sweep(w["first"], w["last"], w["n"], w["spacing"])
+        n = w["n"] if free else len(widths)
+        rows, everything = self.ticked(), list(range(self.t.rowCount()))
+        if n == len(everything):
+            rows = everything
+        elif n != len(rows):
+            self.mismatch(w, n, rows)
+            return
+        seen = self.read_sheets(rows, ks.look)
+        if seen is None:
+            self.say("Stopped. Nothing was changed.")
+            return
+        names = [self.sheets[r][1] for r in rows]
+        seen = [("could not be read", None, None, None) if isinstance(s, Exception) else s for s in seen]
+        saved = {"write": 4, "gap": 3, "reads": 2}
+        kinds = {s[0] for s in seen}
+        odd = next(((n, s[0]) for n, s in zip(names, seen) if s[0] not in saved), None)
+        clock = ks.clock_widths(seen, w["first"])
+        write, text = w["pulses"]["Write"], f"Filled {len(rows)} files. "
+        if free:
+            why = None
+            if odd:
+                why = f"{odd[0]} does not look like this waveform ({odd[1]})."
+            elif len(kinds) > 1 and kinds != {"write", "gap"}:
+                why = "The files do not all have the same saved pulses."
+            elif clock is None:
+                why = ("The clock of these files does not count the write pulse, so the widths are not in the files. "
+                       "Paste your list of widths.")
+            elif not ks.near(clock[-1], w["last"]):
+                why = (f"The last width does not match.\n\nYou entered: {ks.show_width(w['last'])}\n"
+                       f"{names[-1]}: {ks.show_width(clock[-1])}\n\nCheck the first width, the last width and the ticked files.")
+            if len(kinds) > 1 and not why:
+                text += f"The write pulse was saved in {sum(s[0] == 'write' for s in seen)} of them. "
+            if why:
+                self.say("Nothing was filled.", REDTXT)
+                QMessageBox.warning(self, APP, why)
+                return
+            widths = clock
+        self.filled = w
+        for r, x in zip(rows, widths):
+            self.put(r, 1, write["V"])
+            self.put(r, 2, x)
+        if free:
+            d = ks.start_differs(seen, w["first"], w)
+            twice = [names[i] for i in range(1, len(widths)) if ks.near(widths[i], widths[i - 1]) and abs(widths[i] - widths[i - 1]) < 5e-9]
+            text += f"Widths read from the files: {ks.show_width(widths[0])} to {ks.show_width(widths[-1])}, as you entered. "
+            if twice:
+                text += f"Same width as the run before: {', '.join(twice[:4])}{' …' if len(twice) > 4 else ''}. "
+            other = [names[i] for i in ks.moved(seen)]
+            if other:
+                text += (f"In {len(other)} files from {other[0]} on, something before the write pulse was changed too, for example a "
+                         "delay or the pre-pole. The widths come from the gap after the pre-pole, so they are right. ")
+            if d:
+                text += (f"The start differs from the times of the waveform by {ks.show_width(d)}: check the delays and the "
+                         "first width. ")
+            state, why = ("shifted" if d or other else "good"), ""
+        elif odd:
+            state, why = "unknown", f"{odd[0]} does not look like this waveform ({odd[1]}), so the widths could not be checked."
+        else:
+            state, why, wrong = ks.compare(seen, widths, w)
+            if state == "wrong":
+                why = (f"But {len(wrong)} widths do not agree with the files. {names[wrong[0]]}: {why}. Check the first and last "
+                       "width, or use the steps “From the files”.")
+        ticks = sum(p["saved"] for p in w["pulses"].values())
+        if not odd and len(kinds) == 1 and saved[min(kinds)] != ticks:
+            text += f"The files have {saved[min(kinds)]} saved pulses, the waveform has {ticks} ticked. "
+            state = "unknown" if state == "good" else state
+        self.say((text + why).strip(), {"good": GREEN, "wrong": REDTXT}.get(state, AMBER))
+
+    def find_widths(self):
+        ramp = ks.parse_width(self.ramp.text(), self.unit.currentText())
+        if ramp is None:
+            self.say("Type the rise time of the write pulse first, for example 100 ns. It is in the segment table of your test.",
+                     REDTXT)
+            return
+        self.ramp.setText(ks.show_width(ramp))
+        self.win.settings.setValue("split_ramp", ks.show_width(ramp))
+        rows = self.ticked()
+        found = self.read_sheets(rows, lambda head, data: ks.find_write(head, data, ramp))
+        if found is None:
+            self.say("Stopped. Nothing was changed.")
+            return
+        found = [(None, None, "could not be read") if isinstance(x, Exception) else x for x in found]
+        widths, wrapped = ks.unwrap([x[1] for x in found])
+        for r, (volts, _, _), width in zip(rows, found, widths):
+            if volts is not None:
+                self.put(r, 1, volts)
+            if width is not None:
+                self.put(r, 2, width)
+        n = sum(w is not None for w in widths)
+        text = f"Found {n} of {len(rows)} widths. " + ("Check a few against your test settings. " if n else "")
+        why = [x[2] for x in found if x[1] is None]
+        if "only two read pulses" in why:
+            text += f"{why.count('only two read pulses')} files have only the two read pulses: use a waveform. "
+        if "ramp too long" in why:
+            text += f"In {why.count('ramp too long')} files the gap is shorter than the rise and fall time: check the rise time. "
+        other = [(self.sheets[r][1], x[2]) for r, x in zip(rows, found) if x[2] not in ("", "only two read pulses", "ramp too long")]
+        if other:
+            text += f"Not found in {len(other)} other files, for example {other[0][0]} ({other[0][1]}). "
+        if wrapped:
+            text += (f"From {self.sheets[rows[wrapped[0]]][1]} on, 21.47 s was added in {len(wrapped)} files, "
+                     "because the Keithley clock started again. ")
+        self.say(text.strip(), AMBER if why or wrapped else None)
+
+    def say(self, text, color=None):
+        self.note.setText(text)
+        self.note.setStyleSheet(f"color: {color.name()};" if color else "")
+
+    def count(self, before=""):
+        rows = self.ticked()
+        n = sum(self.values[r][1] is not None for r in rows)
+        short = [self.t.item(r, 0).text() for r in rows if (self.values[r][1] or 1) < 1e-8]
+        self.go.setEnabled(bool(rows))
+        text = f"{before}{len(rows)} of {self.t.rowCount()} files ticked, {n} with a write width."
+        if short:
+            self.say(f"{text} {short[0]} is shorter than 10 ns. Check the unit.", AMBER)
+        else:
+            self.say(text, AMBER if 0 < n < len(rows) else None)
+
+    def process(self):
+        rows = self.ticked()
+        empty = [self.sheets[r][1] for r in rows if self.values[r][1] is None]
+        if len(empty) == len(rows):
+            self.say("No write widths yet. " + ("Click “Fill the table” first." if self.auto.isChecked() else "Type or paste them first."),
+                     REDTXT)
+            return
+        if empty and QMessageBox.question(
+                self, APP, f"{len(empty)} of {len(rows)} files have no write width, for example {empty[0]}. They will not be in the "
+                "kinetics plot.\n\nContinue?") != QMessageBox.Yes:
+            return
+        more = ks.describe(self.filled) if self.filled else None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for r in rows:
+                path, name = self.sheets[r]
+                keep = [x for x in ks.kept_info(path) if not x.startswith(("Write voltage", "Write width"))] if more is None else more
+                ks.write_info(path, *self.values[r], keep)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            why = e.strerror if isinstance(e, OSError) and e.strerror else e
+            QMessageBox.warning(self, APP, f"{name}: {why}\n\nThe write pulse could not be saved in this file. Check that it is not open in "
+                                f"another program and that you may write in this folder:\n{path.parent}")
+            return
+        QApplication.restoreOverrideCursor()
+        self.accept()
+        self.win.show_pulses([self.sheets[r][0] for r in rows])
+
+
 class GuideDialog(QDialog):
     def __init__(self, win, title=f"{APP} user guide", files=("GUIDE.md",)):
         super().__init__(win)
@@ -635,6 +1503,10 @@ class GuideDialog(QDialog):
             block = block.next()
 
 
+def demo_files():
+    return sorted((HERE / "demo").glob("demo*")) + sorted((HERE / "demo" / "kinetics").glob("*.txt"))
+
+
 class Entry:
     """One row in the file list."""
     def __init__(self, table):
@@ -656,9 +1528,17 @@ class Entry:
 
     def run(self, options):
         self.result, self.error = None, ""
-        if self.area is None or self.thick is None:
-            self.error = "Enter " + " and ".join(
-                n for n, v in (("electrode area", self.area), ("thickness", self.thick)) if v is None)
+        if self.table.kind == "KIN":              # area only for µC/cm², thickness not needed
+            try:
+                self.result = fk.process(self.table, self.area, options.kin_window, options.kin_full)
+            except DataError as e:
+                self.error = str(e)
+            except Exception as e:
+                self.error = f"Could not process these files ({type(e).__name__}: {e})"
+            return
+        if self.needs_input:
+            self.error = "Enter " + " and ".join(n for n, v in (("electrode area", self.area), ("thickness", self.thick))
+                                                 if v is None and (n != "thickness" or self.table.needs_thickness))
             return
         try:
             self.result = process(self.table, self.area, self.thick, options)
@@ -669,7 +1549,7 @@ class Entry:
 
     @property
     def needs_input(self):
-        return self.area is None or self.thick is None
+        return self.table.kind != "KIN" and (self.area is None or self.thick is None and self.table.needs_thickness)
 
 
 def color_title_bar(widget, background, text):
@@ -778,14 +1658,15 @@ class ExportDialog(QDialog):
         super().__init__(win)
         self.setWindowTitle("Export")
         self.win, self.entries, self.current = win, entries, current
-        self.runs, self.sweeps = win.active_kind("FM"), win.active_kind("CV")
+        self.runs, self.sweeps, self.kin = win.active_kind("FM"), win.active_kind("CV"), win.kin_ready()
+        self.wave = win.kin_entry()           # its waveform is saved
         s = win.settings
         root = QHBoxLayout(self)
         left = QVBoxLayout()
         root.addLayout(left)
 
         parts = [f"{len(group)} {name}" for name, group in
-                 (("loops", entries), ("endurance", self.runs), ("C–V", self.sweeps)) if group]
+                 (("loops", entries), ("endurance", self.runs), ("C–V", self.sweeps), ("kinetics", win.active_kind("KIN"))) if group]
         box = QGroupBox(f"What to save ({', '.join(parts)})")
         v = QVBoxLayout(box)
         v.setSpacing(2)
@@ -798,6 +1679,7 @@ class ExportDialog(QDialog):
                               ("time", "Transient figure per measurement: voltage, current, P vs U", True),
                               ("fm", "Endurance figures: ticked runs together", True),
                               ("cv", "C–V figures: capacitance, εr, tan δ as chosen in the tab", True),
+                              ("kin", "Kinetics figures, the reads of each sweep, and the waveform chosen in the tab", True),
                               ("grid", "All measurements in one figure, 3 per row (P–E, J–E)", many),
                               ("overlay", "Comparison figures: P–E, J–E, and both together", many),
                               ("xlsx", "Full record per measurement with file header (.xlsx)", False),
@@ -806,7 +1688,7 @@ class ExportDialog(QDialog):
             c.setChecked(on)
             self.checks[key] = c
             if key in ("each", "time", "grid", "overlay", "xlsx", "csv") and not entries \
-                    or key == "fm" and not self.runs or key == "cv" and not self.sweeps \
+                    or key == "fm" and not self.runs or key == "cv" and not self.sweeps or key == "kin" and not self.wave \
                     or key == "summary" and not entries and not self.sweeps:
                 c.setChecked(False)
                 c.setEnabled(False)
@@ -868,7 +1750,7 @@ class ExportDialog(QDialog):
 
         box = QGroupBox("Save in")
         h = QHBoxLayout(box)
-        self.folder = QLineEdit(str((entries or self.runs or self.sweeps)[0].table.path.parent / "Results"))
+        self.folder = QLineEdit(str((entries or self.runs or self.sweeps or [self.wave])[0].table.path.parent / "Results"))
         self.folder.setMinimumWidth(320)
         b = QPushButton("Browse…")
         b.clicked.connect(self.browse)
@@ -889,8 +1771,8 @@ class ExportDialog(QDialog):
         self.which = QComboBox()
         for name, key in (("P–E and J–E", "loop"), ("Transient", "time"), ("Comparison, P–E", "P"),
                           ("Comparison, J–E", "J"), ("Comparison, both", "both"), ("Endurance", "fm"),
-                          ("C–V", "cv")):
-            if {"fm": self.runs, "cv": self.sweeps}.get(key, entries):
+                          ("C–V", "cv"), ("Kinetics", "kin")):
+            if {"fm": self.runs, "cv": self.sweeps, "kin": self.wave}.get(key, entries):
                 self.which.addItem(name, key)
         if win.tabs.currentIndex() == 1:
             q = win.quantity.currentData()
@@ -901,6 +1783,8 @@ class ExportDialog(QDialog):
             self.which.setCurrentIndex(max(0, self.which.findData("fm")))
         elif win.tabs.currentIndex() == 5:
             self.which.setCurrentIndex(max(0, self.which.findData("cv")))
+        elif win.tabs.currentIndex() == 6:
+            self.which.setCurrentIndex(max(0, self.which.findData("kin")))
         self.which.currentIndexChanged.connect(lambda *_: self.preview())
         rv.addWidget(self.which)
         self.pic = QLabel(alignment=Qt.AlignCenter)
@@ -936,6 +1820,8 @@ class ExportDialog(QDialog):
         elif key == "cv":
             figs = [pp.cv_figure(self.win.legend_items(self.sweeps), st, q, self.win.looks(self.sweeps))
                     for q in self.cv_parts()]
+        elif key == "kin":
+            figs = [self.kin_figure(v, self.win.kin_entry(), st) for v in (self.win.kin_show.currentData() if self.kin else "wave_V|wave_I").split("|")]
         elif key == "time":
             figs = [pp.transient_figure(e.table, st, **self.win.time_options())]
         else:
@@ -961,6 +1847,18 @@ class ExportDialog(QDialog):
         painter.end()
         self.pic.setPixmap(sheet)
 
+    def kin_figure(self, view, e, st):
+        """view: "kin" (all sweeps, the quantity chosen in the tab) or a view of the reads of sweep e"""
+        if view == "kin":
+            q = self.win.kin_y.currentData()
+            if not any(q in x.result.series for x in self.kin):
+                q = "dQ"
+            return pp.kinetics_figure(self.win.legend_items(self.kin), st, q, self.win.looks(self.kin))
+        if view.startswith("wave"):
+            runs, options = self.win.wave_runs(e)
+            return pp.waveform_figure(runs, st, view[-1], **options)
+        return pp.reads_figure(e.result, st, view, self.win.read_looks(e))
+
     def cv_parts(self):
         have = {q for e in self.sweeps for q in e.result.series}
         return [p for p in self.win.cv_show.currentData().split("|") if p in have or p == "eps+tan"] or ["C"]
@@ -980,11 +1878,12 @@ class ExportDialog(QDialog):
     def go(self):
         st, show = self.style_(), self.show_.currentData()
         on = {k: c.isChecked() for k, c in self.checks.items()}
+        on["kin"] = on["kin"] and self.wave is not None
         formats = [k for k, c in self.fmt.items() if c.isChecked()]
         if not any(on.values()):
             QMessageBox.information(self, APP, "Tick at least one thing to save.")
             return
-        if any(on[k] for k in ("each", "time", "grid", "overlay", "fm", "cv")) and not formats:
+        if any(on[k] for k in ("each", "time", "grid", "overlay", "fm", "cv", "kin")) and not formats:
             QMessageBox.information(self, APP, "Tick at least one file type for the figures.")
             return
         out = Path(self.folder.text().strip())
@@ -1027,6 +1926,10 @@ class ExportDialog(QDialog):
                 tables.append(("Endurance", fx.endurance_table(self.win.legend_items(self.runs))))
             if self.sweeps:
                 tables.append(("C-V", fx.cv_table(self.win.legend_items(self.sweeps))))
+            if self.kin:
+                tables += fk.tables(self.win.legend_items(self.kin))
+            if self.wave and (p := self.win.wave_run(self.wave)):
+                tables.append(fk.waveform_table(self.wave.label, p))
             if on["origin_xlsx"]:
                 data("Origin_data.xlsx", lambda p: fx.save_origin_xlsx(tables, p))
             if on["origin_txt"]:
@@ -1056,6 +1959,22 @@ class ExportDialog(QDialog):
             for q in self.cv_parts():
                 name = {"eps": "permittivity", "tan": "tan_delta", "eps+tan": "permittivity_and_tan_delta"}.get(q, q)
                 figure(f"CV_{name}", "C-V", lambda q=q: pp.cv_figure(self.win.legend_items(self.sweeps), st, q, self.win.looks(self.sweeps)))
+        if on["kin"]:
+            for q, menu, *_ in fk.QUANTITIES:
+                if any(q in e.result.series for e in self.kin):
+                    name = {"dQ": "charge", "dP": "polarization", "P": "half_polarization", "f": "fraction"}[q]
+                    figure(f"Kinetics_{name}", "Kinetics", lambda q=q: pp.kinetics_figure(
+                        self.win.legend_items(self.kin), st, q, self.win.looks(self.kin)))
+            for n, e in enumerate(self.kin, 1):
+                base = re.sub(r'[<>:"/\\|?*]', "_", e.label) + (f"_{n}" if [x.label for x in self.kin].count(e.label) > 1 else "")
+                for view, name in (("reads", "read1_and_read2"), ("diff", "switching_current"),
+                                   ("diffV", "switching_current_vs_V"), ("charge", "charge_during_read")):
+                    figure(f"{base}_{name}", e.label, lambda v=view, e=e: self.kin_figure(v, e, st))
+            p = self.win.wave_run(self.wave)
+            base = re.sub(r'[<>:"/\\|?*]', "_", f"{self.wave.label}_{p.sheet if p else 'all_runs'}")
+            for q, name in (("V", "voltage"), ("I", "current")):
+                figure(f"{base}_waveform_{name}", f"{self.wave.label}, {p.sheet if p else 'all runs'}",
+                       lambda q=q: self.kin_figure(f"wave_{q}", self.wave, st))
         if on["grid"]:
             pages = [titles[i:i + 12] for i in range(0, len(titles), 12)]
             for q in parts:
@@ -1071,7 +1990,7 @@ class ExportDialog(QDialog):
             if self.sweeps:
                 data("CV_results.csv", lambda p: save_cv_csv(
                     [(e.table, e.area, e.thick, e.result) for e in self.sweeps], p))
-        if slides and any(on[k] for k in ("each", "time", "grid", "overlay", "fm", "cv")):
+        if slides and any(on[k] for k in ("each", "time", "grid", "overlay", "fm", "cv", "kin")):
             data("Figures.pptx", slides.save)
 
         files = [f for fs, _ in jobs for f in fs]
@@ -1152,6 +2071,7 @@ class Main(QMainWindow):
         lv.addLayout(row)
 
         self.files = QTableWidget(0, 6)
+        self.files.setWordWrap(False)            # a name with hyphens is cut at its end, not at the first hyphen
         self.files.setHorizontalHeaderLabels(["Measurement", "Type", "Area\n(µm²)", "Thickness\n(nm)", "Status", "Color"])
         self.files.verticalHeader().hide()
         self.files.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -1253,6 +2173,42 @@ class Main(QMainWindow):
         self.tan_log.setToolTip("Log scale for tan δ. Switched on by itself when tan δ covers a wide range.")
         self.tan_log.clicked.connect(self.tan_log_clicked)
         self.tan_auto = True
+        self.kin_show = QComboBox()
+        for key, menu in fk.VIEWS:
+            self.kin_show.addItem(menu, key)
+        self.kin_y = QComboBox()
+        for key, menu, *_ in fk.QUANTITIES:
+            self.kin_y.addItem(menu, key)
+        self.wave_box = QComboBox()
+        self.wave_box.setToolTip("Which run to show. You can also click a row in the table below.")
+        self.wave_box.setMaxVisibleItems(25)
+        self.wave_of = None                   # the runs in the list belong to this entry
+        self.wave_ch = QComboBox()
+        for name, key in (("Current Ch2", "2"), ("Current Ch1", "1"), ("Ch1 and Ch2", "both")):
+            self.wave_ch.addItem(name, key)
+        self.wave_ch.setToolTip("Usually channel 1 applies the voltage and channel 2, held at 0 V, measures the current.")
+        self.wave_zero = QCheckBox("Start at 0")
+        self.wave_zero.setToolTip("Off: time on the clock of the Keithley, which also counts the parts that were not saved.\n"
+                                  "On: time from the first saved point of each run.")
+        self.wave_zero.toggled.connect(self.refresh_plot)
+        self.wave_label = QLabel("Run")
+        self.kin_before = None                # view to return to after files that could only show their waveform
+        self.kin_show.activated.connect(lambda *_: setattr(self, "kin_before", None))
+        self.kin_auto = True                  # until the user chooses: Psw if the area is known, else the charge
+        self.kin_y.activated.connect(lambda *_: setattr(self, "kin_auto", False))
+        self.kin_window = QDoubleSpinBox(decimals=2, minimum=0, maximum=1e9, singleStep=1, suffix=" µs")
+        self.kin_window.setSpecialValueText("Whole read")
+        self.kin_window.setToolTip("Use only the first part of both reads for the charge, for example the first 3 µs, when leakage\n"
+                                   "adds to the rest. The plot “Charge during the read” should end flat. 0 = the whole read.")
+        self.kin_full = QDoubleSpinBox(decimals=2, minimum=0, maximum=1e5, singleStep=1, suffix=" µC/cm²")
+        self.kin_full.setSpecialValueText("Longest write")
+        self.kin_full.setToolTip("Switched fraction: Psw that counts as 100 %, normally 2Pr of the same capacitor.\n"
+                                 "0 = the longest write of each sweep.")
+        self.kin_labels = [QLabel("Use first"), QLabel("100 % is")]
+        for w in (self.kin_window, self.kin_full):
+            w.setKeyboardTracking(False)
+            w.setFixedWidth(130)
+            w.valueChanged.connect(self.recalculate)
         self.pair = QComboBox()
         self.pair.addItem("P vs U", "PU")
         self.pair.addItem("N vs D", "ND")
@@ -1261,25 +2217,25 @@ class Main(QMainWindow):
         self.pwidth.setToolTip("Length of one pulse on the time axis. “From file” uses the recorded time (set to 0).\n"
                                "Type a value, for example 70, to stretch every pulse to that length.")
         self.pdelay = QDoubleSpinBox(decimals=2, minimum=0, maximum=1e9, singleStep=5, suffix=" µs")
-        self.pdelay.setSpecialValueText("Half a pulse")
-        self.pdelay.setToolTip("Gap drawn between the pulses (not the real waiting time).\n"
-                               "Half a pulse is 35 µs for 70 µs pulses.")
+        self.pdelay.setSpecialValueText("Automatic")
+        self.pdelay.setToolTip("Gap drawn between the pulses. Automatic: the real waiting time for Keithley files,\n"
+                               "half a pulse for aixACCT files, where the wait is often much longer than the pulses.")
         for w in (self.pwidth, self.pdelay):
             w.setKeyboardTracking(False)
             w.setFixedWidth(112)
             w.valueChanged.connect(self.refresh_plot)
-        for w in (self.show_box, self.quantity, self.pair, self.fm_show, self.cv_show, self.cv_x):
+        for w in (self.show_box, self.quantity, self.pair, self.fm_show, self.cv_show, self.cv_x, self.kin_show, self.kin_y, self.wave_box, self.wave_ch):
             w.currentIndexChanged.connect(self.refresh_plot)
         self.tabs = QTabWidget()
         self.plots = {}
         for key, name in (("loop", "Loop"), ("compare", "Compare"), ("all", "All"), ("time", "Transient"), ("fm", "Endurance"),
-                          ("cv", "C–V")):
+                          ("cv", "C–V"), ("kin", "Kinetics")):
             self.plots[key] = Plot()
             self.tabs.addTab(self.plots[key], name)
         self.tabs.currentChanged.connect(self.tab_changed)
         self.fit = QTimer(self, singleShot=True, interval=150)
-        self.fit.timeout.connect(lambda: self.tabs.currentIndex() in (1, 4, 5) and self.refresh_plot())
-        for key in ("compare", "fm", "cv"):
+        self.fit.timeout.connect(lambda: self.tabs.currentIndex() in (1, 4, 5, 6) and self.refresh_plot())
+        for key in ("compare", "fm", "cv", "kin"):
             self.plots[key].canvas.mpl_connect("resize_event", lambda *_: self.fit.start())
         corner = QWidget()
         ch = QHBoxLayout(corner)
@@ -1292,11 +2248,12 @@ class Main(QMainWindow):
         ch.addWidget(self.show_label)
         ch.addWidget(self.show_box)
         ch.addWidget(self.quantity)
-        for w in (self.fm_show, self.cv_show, self.cv_x, self.tan_log):
+        for w in (self.fm_show, self.cv_show, self.cv_x, self.tan_log, self.kin_show, self.kin_y):
             ch.addWidget(w)
         self.time_labels = [QLabel("Pulse width"), QLabel("Gap")]
         ch.addWidget(self.pair)
-        for w in (self.time_labels[0], self.pwidth, self.time_labels[1], self.pdelay):
+        for w in (self.time_labels[0], self.pwidth, self.time_labels[1], self.pdelay,
+                  self.wave_label, self.wave_box, self.wave_ch, self.wave_zero, self.kin_labels[0], self.kin_window, self.kin_labels[1], self.kin_full):
             ch2.addWidget(w)
         self.pal = QComboBox()
         self.pal.setIconSize(QSize(76, 16))
@@ -1329,6 +2286,17 @@ class Main(QMainWindow):
         for w in (self.spread, self.reverse):
             w.toggled.connect(self.colors_changed)
         self.controls, self.controls2 = corner, row2        # moved into the visible tab
+        steps = QWidget()                                   # the two steps, always at the top of the Kinetics tab
+        sh = QHBoxLayout(steps)
+        sh.setContentsMargins(6, 6, 6, 0)
+        for text, tip, fn in (("1. Split Excel files…", "Keithley Excel files: every sheet becomes a text file in the same folder.", self.split_file),
+                              ("2. Process text files…", "Find or enter the write pulse of every text file, then plot.", self.process_files)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda *_, f=fn: f())
+            sh.addWidget(b)
+        sh.addStretch(1)
+        self.plots["kin"].layout().insertWidget(0, steps)
 
         bottom = QWidget()
         bv = QVBoxLayout(bottom)
@@ -1337,6 +2305,7 @@ class Main(QMainWindow):
         self.note.setObjectName("note")
         bv.addWidget(self.note)
         self.table = ResultsTable(0, 1 + len(PARAMETERS))
+        self.table.cellClicked.connect(self.run_clicked)
         self.table.setHorizontalHeaderLabels(["Measurement"] + [f"{a}\n({u})" for _, a, u in PARAMETERS])
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -1406,7 +2375,7 @@ class Main(QMainWindow):
         self.m_recent.aboutToShow.connect(self.fill_recent)
         if (HERE / "demo").is_dir():
             m.addSeparator()
-            add(m, "&Demo data (synthetic)", lambda: self.add_files(sorted((HERE / "demo").glob("*.dat")), remember=False))
+            add(m, "&Demo data (synthetic)", lambda: self.add_files(demo_files(), remember=False))
 
         m = bar.addMenu("&Edit")
         self.a_copy = add(m, "Copy results &table", lambda: self.table.copy(True), "Ctrl+Shift+C", "Ready to paste into Origin or Excel")
@@ -1433,6 +2402,13 @@ class Main(QMainWindow):
         add(m, "All axes a&utomatic", self.reset_axes)
         add(m, "Reset &zoom", lambda: self.visible_plot().bar.home(), "Ctrl+0")
 
+        m = bar.addMenu("&Kinetics")
+        add(m, "&1. Split Excel files…", self.split_file, None, "Keithley 4200A: one text file for every sheet, in the same folder")
+        add(m, "&2. Process text files…", self.process_files, None, "Find or enter the write pulses, then plot the kinetics")
+        m.addSeparator()
+        add(m, "&Waveform…", lambda: WaveformDialog(self, self.settings).exec(), None,
+            "Describe the pulses of a Keithley test and the sweep of the write width")
+
         m = bar.addMenu("&Tools")
         add(m, "&Calculator…", self.open_calculator, "Ctrl+K", "Pad area, field, permittivity, pulse frequency")
         self.a_header = add(m, "File &header…", lambda: HeaderDialog(self, self.current()).exec(), "Ctrl+I",
@@ -1442,6 +2418,7 @@ class Main(QMainWindow):
         add(m, "&Reset all settings…", self.reset_settings)
 
         m = bar.addMenu("&Help")
+        add(m, "User &manual (PDF)", self.open_manual, None, "Step by step, with pictures. For reading and printing")
         add(m, "&User guide", lambda: self.open_guide(), QKeySequence.HelpContents)
         add(m, "How the &values are calculated", lambda: self.open_guide("Calculations"))
         add(m, "&Keyboard shortcuts", self.show_shortcuts)
@@ -1482,6 +2459,118 @@ class Main(QMainWindow):
             if not files:
                 QMessageBox.information(self, APP, "This folder has no .dat, .csv, .txt or Excel files.")
             self.add_files(files, folder=True)
+
+    def split_file(self):
+        pats = " ".join("*" + s for s in ks.EXCEL)
+        files, _ = QFileDialog.getOpenFileNames(self, "Choose the Keithley Excel files", self.settings.value("split_dir", ""),
+                                                f"Excel files ({pats})")
+        if files:
+            self.split_books(files)
+
+    def ask_split(self, files):
+        names = ", ".join(Path(p).name for p in files)
+        if QMessageBox.question(self, APP, f"{pp.shorten(names, 80)}: Keithley data with one run per sheet.\n\nSplit into one text file per "
+                                "sheet, in the same folder?") == QMessageBox.Yes:
+            self.split_books(files)
+
+    def split_books(self, files):
+        """Every sheet with data becomes a text file in the folder of its Excel file. Nothing else is needed for this."""
+        self.settings.setValue("split_dir", str(Path(files[0]).parent))
+        jobs, extra = [], {}
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for p in files:
+                book = ks.KeithleyFile(p)
+                if not book.sheets:
+                    raise DataError("This file has no sheets with measurements.")
+                jobs += [(book, name) for name in book.sheets]
+                extra[book] = book.times(), book.ranges()
+        except DataError as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, APP, f"{Path(p).name}: {e}")
+            return
+        QApplication.restoreOverrideCursor()
+        old = [t for t in (book.target(name) for book, name in jobs) if t.exists()]
+        if old and QMessageBox.question(
+                self, APP, f"{len(old)} of these text files already exist, for example {old[0].name}.\n\nReplace them? Write voltages and "
+                "widths you saved in them are kept.") != QMessageBox.Yes:
+            return
+        wait = QProgressDialog("Splitting…", "Cancel", 0, len(jobs), self)
+        wait.setWindowTitle(APP)
+        wait.setWindowModality(Qt.WindowModal)
+        wait.setMinimumDuration(300)
+        saved, no_data, error = [], [], None
+        for k, (book, name) in enumerate(jobs):
+            wait.setLabelText(f"{book.path.name}: {name}")
+            wait.setValue(k)
+            QApplication.processEvents()
+            if wait.wasCanceled():
+                break
+            try:
+                when, ranges = extra[book]
+                target = book.target(name)
+                lines = [f"Current range Ch{c} (A): {x:g}" for c, x in ranges.get(name, {}).items()]
+                if book.save(name, measured=when.get(name), more=[*lines, *ks.kept_info(target)]):
+                    saved.append(target)
+                else:
+                    no_data.append(name)
+            except Exception as e:
+                error = f"{name}: " + (e.strerror if isinstance(e, OSError) and e.strerror else f"{type(e).__name__}: {e}")
+                break
+        stopped = wait.wasCanceled()
+        wait.close()
+        wait.deleteLater()
+        folder = Path(files[0]).parent
+        if error:
+            QMessageBox.warning(self, APP, f"Saved {len(saved)} of {len(jobs)} files, then stopped at {error}.\n\n"
+                                f"Check that you may write in this folder and that the disk is not full:\n{folder}")
+            return
+        text = f"{'Stopped. ' if stopped else ''}Saved {len(saved)} text files in the same folder:\n{folder}"
+        if no_data:
+            text += f"\n\nWithout data, so not saved: {', '.join(no_data[:8])}{' …' if len(no_data) > 8 else ''}"
+        box = QMessageBox(QMessageBox.Information, APP, text, parent=self)
+        measured = saved and kd.is_measurement(saved[0])              # DHM, PUND or endurance: nothing to process
+        go = box.addButton("Open them now" if measured else "Process them now", QMessageBox.AcceptRole) if saved and not stopped else None
+        where = box.addButton("Open folder", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if go is not None and box.clickedButton() is go:
+            (self.add_files if measured else self.process_files)(saved)
+        elif box.clickedButton() is where:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def process_files(self, paths=None):
+        if not paths:
+            paths, _ = QFileDialog.getOpenFileNames(self, "Choose all text files of one sweep (Ctrl+A selects all)",
+                                                    self.settings.value("split_dir", ""), "Text files (*.txt)")
+            if not paths:
+                return
+            self.settings.setValue("split_dir", str(Path(paths[0]).parent))
+        good = [Path(p).resolve() for p in paths if fk.is_pulse_file(p)]
+        if len(good) < len(paths):
+            other = [Path(p).name for p in paths if not fk.is_pulse_file(p)]
+            QMessageBox.warning(self, APP, f"{len(other)} of {len(paths)} files were not made by “1. Split Excel files” and are left out, "
+                                f"for example {other[0]}.")
+        if good:
+            ProcessDialog(self, good).exec()
+
+    def show_pulses(self, paths):
+        """Open processed files in the Kinetics tab, in place of older versions of the same files."""
+        paths, area = set(paths), None
+        for e in [e for e in self.entries if e.table.kind == "KIN" and any(p.path in paths for p in e.table.sets)]:
+            area = area or e.area
+            e.table.sets = [p for p in e.table.sets if p.path not in paths]
+            if not e.table.sets:
+                self.entries.remove(e)
+        before = {id(e) for e in self.entries}
+        self.wave_of = None
+        self.add_files(sorted(paths))
+        if area:
+            for e in self.entries:
+                if id(e) not in before:
+                    e.area = area
+            self.recalculate()
+        self.tabs.setCurrentIndex(6)
 
     def recent_files(self):
         try:
@@ -1531,6 +2620,17 @@ class Main(QMainWindow):
         if heading:
             QTimer.singleShot(0, lambda: self.guide.go_to(heading))
 
+    def open_manual(self):
+        """Opens a copy, because the files of the portable program are deleted when it closes."""
+        copy = Path(tempfile.gettempdir()) / f"{APP}_{VERSION}_Manual.pdf"
+        try:
+            shutil.copyfile(HERE / MANUAL, copy)
+        except OSError:                       # still open in the PDF reader from the last time
+            pass
+        if not copy.exists() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(copy))):
+            QMessageBox.information(self, APP, "The manual could not be opened. Is a PDF reader installed?\n\n"
+                                    "The same topics are in Help → User guide.")
+
     def show_licenses(self):
         self.licenses = GuideDialog(self, "Licenses", ("LICENSE", "THIRD_PARTY_NOTICES.txt"))
         self.licenses.show()
@@ -1551,14 +2651,17 @@ class Main(QMainWindow):
     def about_text(self):
         import PySide6
         return (f"<h2 style='margin-bottom:0'>{APP}</h2><p style='margin-top:2px'>Version {VERSION}</p>"
-                "<p>Analysis and plotting of ferroelectric measurements from aixACCT testers: "
-                "PUND, dynamic hysteresis (DHM), endurance (FM) and capacitance (C–V).</p>"
-                f"<p>Developed by Team connectlattice.net<br>{COPYRIGHT}</p>"
+                "<p>Analysis and plotting of ferroelectric measurements: PUND, dynamic hysteresis (DHM), endurance (FM) and "
+                "capacitance (C–V) from aixACCT testers; PUND, hysteresis, endurance and switching kinetics from the Keithley 4200A.</p>"
+                "<p>Developed by <b>Shahbaz Afzal</b>, PhD student in Professor Changjian LI’s group, Department of Materials Science "
+                "and Engineering, Southern University of Science and Technology (SUSTech), Shenzhen, China</p>"
+                f"<p>{COPYRIGHT}</p>"
                 f"<p>Free software under the GNU GPL, version 3. It comes with no warranty. "
                 f"<a href='{SOURCE}'>Source code</a></p>"
                 f"<p style='color:#5B6470'>Python {sys.version.split()[0]}, Qt for Python {PySide6.__version__}, "
-                f"Matplotlib {matplotlib.__version__}<br>Independent software, not a product of aixACCT Systems.</p>"
-                f"<p>Website: <a href='{WEBSITE}'>{WEBSITE}</a></p>")
+                f"Matplotlib {matplotlib.__version__}<br>Independent software, not a product of aixACCT Systems or Keithley.</p>"
+                f"<p>Website: <a href='{WEBSITE}'>{WEBSITE}</a><br>"
+                f"Email: <a href='mailto:{EMAIL}?subject={APP}%20{VERSION}'>{EMAIL}</a></p>")
 
     def check_updates(self):
         """Asks GitHub for the newest version. Runs only when the user asks for it, and sends nothing about the user."""
@@ -1626,10 +2729,12 @@ class Main(QMainWindow):
 
     def reset_settings(self):
         if QMessageBox.question(self, APP, "Reset colors, axes, figure format and the recent file list to the defaults, "
-                                "and delete your own palettes?\n\nThe open measurements stay in the list. "
+                                "and delete your own palettes?\n\nThe open measurements and your waveforms stay. "
                                 "This cannot be undone.") != QMessageBox.Yes:
             return
+        waves = self.settings.value("waveforms", "")      # typed by hand: not a setting to lose
         self.settings.clear()
+        self.settings.setValue("waveforms", waves)
         self.user_palettes, self.axis, self.tan_auto, ColorPopup.recent = {}, {}, True, []
         for b in (self.c_p, self.c_j, self.c_a, self.c_b):
             b.set(None)
@@ -1714,7 +2819,7 @@ class Main(QMainWindow):
         """[(legend text, result), ...] of the comparison. Parts that all names share are left out."""
         good = self.active() if good is None else good
         names = [e.label for e in good]
-        cond = [e.table.conditions for e in good]
+        cond = [e.table.conditions if e.table.kind != "KIN" else "" for e in good]
         if len(good) > 1:
             k = min(map(len, names))
             while k and (len({n[:k] for n in names}) > 1 or names[0][k - 1] not in "_- ."):
@@ -1785,8 +2890,9 @@ class Main(QMainWindow):
         self.add_files(files)
 
     def add_files(self, paths, folder=False, remember=True):
-        failed, first_new = [], len(self.entries)
-        have = {e.table.path for e in self.entries}
+        failed, first_new, pulses, keithley = [], len(self.entries), [], []
+        have = {e.table.path for e in self.entries if e.table.kind != "KIN"}
+        have |= {p.path for e in self.entries if e.table.kind == "KIN" for p in e.table.sets}
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             for p in map(Path, paths):
@@ -1794,27 +2900,53 @@ class Main(QMainWindow):
                 if p in have:
                     continue
                 try:
-                    new = [Entry(t) for t in load_file(p)]
+                    pulse = fk.is_pulse_file(p)
+                    # a processed write pulse needs no second look; all other files may be a DHM, PUND or endurance test
+                    tables = None if pulse and ks.read_info(p)[1] is not None else kd.load(p, strict=False)
+                    if pulse and not tables:
+                        pulses.append(fk.load_pulse(p))
+                        have.add(p)
+                        if remember:
+                            self.settings.setValue("dir", str(p.parent))
+                        continue
+                    if not tables and (why := ks.explain(p)):
+                        if folder:
+                            raise DataError(why)
+                        keithley.append(p)
+                        continue
+                    new = [Entry(t) for t in tables or load_file(p)]
                 except DataError as e:
                     failed.append(f"{p.name}: {e}")
                     continue
                 except Exception as e:
                     failed.append(f"{p.name}: could not be read ({type(e).__name__}: {e})")
                     continue
+                if tables and new[0].table.kind == "FM" and not any(e.table.kind == "FM" for e in self.entries):
+                    self.fm_show.blockSignals(True)      # the quantity this Keithley test is made for
+                    self.fm_show.setCurrentIndex(self.fm_show.findData("dPsw"))
+                    self.fm_show.blockSignals(False)
                 self.entries += new
                 have.add(p)
                 if remember:
                     self.settings.setValue("dir", str(p.parent))
                     recent = [str(p)] + [x for x in self.recent_files() if x != str(p)]
                     self.settings.setValue("recent_files", json.dumps(recent[:10]))
+            self.entries += [Entry(t) for t in fk.group(pulses)]
+            new = self.entries[first_new:]
+            if pulses:                        # sweeps in the order of their voltage, for the legend and the colors
+                kin = sorted((e for e in self.entries if e.table.kind == "KIN"), key=lambda e: (
+                    re.sub(r" -?[\d.]+ V$", "", e.label).lower(), e.table.sets[0].voltage or 0))
+                self.entries = [e for e in self.entries if e.table.kind != "KIN"] + kin
         finally:
             QApplication.restoreOverrideCursor()
-        self.rebuild(select=first_new if len(self.entries) > first_new else None)
+        self.rebuild(select=self.entries.index(new[0]) if new else None)
         if failed and folder:                 # other text files in a folder are normal
-            n = len({e.table.path for e in self.entries[first_new:]})
+            n = len({e.table.path for e in new if e.table.kind != "KIN"}) + len(pulses)
             self.statusBar().showMessage(f"{n} measurement file(s) imported, {len(failed)} other file(s) skipped", 10000)
         elif failed:
             QMessageBox.warning(self, APP, f"{len(failed)} file(s) could not be opened:\n\n" + "\n\n".join(failed[:12]))
+        if keithley:
+            QTimer.singleShot(0, lambda: self.ask_split(keithley))
 
     def selected(self):
         return sorted({i.row() for i in self.files.selectedIndexes()})
@@ -1884,7 +3016,8 @@ class Main(QMainWindow):
     # ---- calculate and show ---------------------------------------------
     def options(self):
         return Options(self.order.currentData(), self.centre.isChecked(), self.rescale.isChecked(),
-                       self.method.currentData(), self.loop.currentData())
+                       self.method.currentData(), dhm_loop=self.loop.currentData(),
+                       kin_window=self.kin_window.value() * 1e-6 or None, kin_full=self.kin_full.value() or None)
 
     def time_options(self):
         return dict(order=self.order.currentData(), pair=self.pair.currentData(), loop=self.loop.currentData(),
@@ -1902,7 +3035,7 @@ class Main(QMainWindow):
                     if k.lower().startswith(("samplename", "timestamp", "pulse seq", "area", "thick", "pund", "hyst", "fatigue", "total cycles", "waveform", "ss", "max. v"))]
             it.setToolTip("\n".join(tip))
             self.files.setItem(i, 0, it)
-            kind = QTableWidgetItem(e.table.kind + (f", {e.table.conditions}" if e.table.conditions else ""))
+            kind = QTableWidgetItem({"KIN": "Kinetics"}.get(e.table.kind, e.table.kind) + (f", {e.table.conditions}" if e.table.conditions else ""))
             kind.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
             self.files.setItem(i, 1, kind)
             for c in (2, 3, 4):
@@ -1928,7 +3061,7 @@ class Main(QMainWindow):
                 it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it = self.files.item(i, 4)
             it.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
-            warn = e.result and any(k in n for n in e.result.notes for k in ("mismatch", "cannot", "does not", "Unit", "No switching", "not reliable", "not a small"))
+            warn = e.result and any(k in n for n in e.result.notes for k in ("mismatch", "cannot", "does not", "Clipped", "no write width", "Unit", "No switching", "not reliable", "not a small"))
             text, color = (("Check note", AMBER) if warn else ("OK", GREEN)) if e.result else \
                 (("Needs values", AMBER) if e.needs_input else ("Error", REDTXT))
             it.setText(text)
@@ -1943,6 +3076,70 @@ class Main(QMainWindow):
 
     def active_kind(self, kind):
         return [e for e in self.entries if e.use and e.result and e.table.kind == kind]
+
+    def kin_entry(self):
+        """The sweep whose reads are shown: the selected one, or the first ticked one."""
+        kin, cur = self.active_kind("KIN"), self.current()
+        return cur if cur in kin else (kin or [None])[0]
+
+    def kin_ready(self):
+        """Ticked sweeps with calculated charges."""
+        return [e for e in self.active_kind("KIN") if e.result.pulses]
+
+    def fill_runs(self):
+        """The list of runs for the waveform, longest write first chosen."""
+        e = self.kin_entry()
+        runs = [(p.sheet, p.width) for p in self.wave_order(e)] if e else []
+        if self.wave_of == (id(e), runs):
+            return
+        self.wave_of = id(e), runs
+        self.wave_box.blockSignals(True)
+        self.wave_box.clear()
+        for sheet, width in runs:
+            self.wave_box.addItem(f"{sheet}, {ks.show_width(width)}" if width else sheet)
+        if len(runs) > 1:
+            self.wave_box.addItem("All runs")
+        self.wave_box.setCurrentIndex(len(runs) - 1)
+        self.wave_box.blockSignals(False)
+
+    @staticmethod
+    def wave_order(e):
+        """Runs as in the results table, then the ones that could not be calculated."""
+        return e.result.pulses + [p for p in e.table.sets if p not in e.result.pulses]
+
+    def wave_run(self, e):
+        """The chosen run of sweep e, None for all runs."""
+        runs, k = self.wave_order(e), self.wave_box.currentIndex()
+        return runs[k] if 0 <= k < len(runs) else None
+
+    def wave_runs(self, e):
+        """(runs, options) for pp.draw_waveform"""
+        p = self.wave_run(e)
+        runs = [p] if p else self.wave_order(e)
+        name, colors = self.scale_palette()
+        looks = fc.curve_colors(colors, len(runs), True, self.reverse.isChecked())
+        return ([(ks.show_width(p.width) or p.sheet, fk.waveform(p)) for p in runs],
+                dict(channel=self.wave_ch.currentData(), from_zero=self.wave_zero.isChecked(), looks=looks))
+
+    def wave_channel(self, e):
+        """All runs show the current of one channel: the chosen one, or the one held at 0 V."""
+        w = fk.waveform(self.wave_order(e)[0])
+        ch = self.wave_ch.currentData()
+        return f", current Ch{ch if ch in w.I else next((c for c in '21' if c != w.drive and c in w.I), w.drive)}"
+
+    def run_clicked(self, row, _):
+        if self.tabs.currentIndex() == 6 and row < self.wave_box.count():
+            self.wave_box.setCurrentIndex(row)
+
+    def read_looks(self, e):
+        """Colors of the reads, from short to long writes."""
+        _, colors = self.scale_palette()
+        return fc.curve_colors(colors, len(e.result.pulses), True, self.reverse.isChecked())
+
+    def scale_palette(self):
+        """A palette of single colors makes no scale: Viridis then."""
+        name, colors = self.palette_now()
+        return ("Viridis", fc.PALETTES["Viridis"]) if name in fc.PALETTES and name not in fc.GRADIENTS else (name, colors)
 
     def tab_for(self, entry):
         """The tab that can show this entry: the visible one if possible."""
@@ -1969,15 +3166,30 @@ class Main(QMainWindow):
         if self.busy:
             return
         good, fm, cv, cur = self.active(), self.active_kind("FM"), self.active_kind("CV"), self.current()
+        kin = self.active_kind("KIN")
+        self.fill_runs()
+        one, view = self.kin_entry(), self.kin_show.currentData()
+        self.kin_show.blockSignals(True)
+        if one is not None and not one.result.pulses and not view.startswith("wave"):
+            self.kin_before = self.kin_show.currentIndex()         # not processed: only the waveform can be shown
+            self.kin_show.setCurrentIndex(self.kin_show.findData("wave_V|wave_I"))
+        elif one is not None and one.result.pulses and self.kin_before is not None:
+            self.kin_show.setCurrentIndex(self.kin_before)
+            self.kin_before = None
+        self.kin_show.blockSignals(False)
+        if self.kin_auto and kin:
+            self.kin_y.blockSignals(True)
+            self.kin_y.setCurrentIndex(self.kin_y.findData("dP" if any("dP" in e.result.series for e in kin) else "dQ"))
+            self.kin_y.blockSignals(False)
         if self.tan_auto:
             def wide(t):
                 t = t[t > 0]
                 return t.size and t.max() > 50 * t.min()
             self.tan_log.setChecked(any(wide(e.result.series["tan"]) for e in cv if "tan" in e.result.series))
-        self.b_export.setEnabled(bool(good or fm or cv))
+        self.b_export.setEnabled(bool(good or fm or cv or kin))
         self.b_remove.setEnabled(cur is not None)
         self.busy = True
-        used = {id(e): c for group in (good, fm, cv) for e, (c, _) in zip(group, self.looks(group))}
+        used = {id(e): c for group in (good, fm, cv, kin) for e, (c, _) in zip(group, self.looks(group))}
         for i, e in enumerate(self.entries):
             c = used.get(id(e)) or e.color
             self.files.item(i, 5).setIcon(strip_icon([c], 28, 14) if c else QIcon())
@@ -2005,6 +3217,15 @@ class Main(QMainWindow):
             runs = self.active_kind("CV")
             rows = [[e.label] + [text(e.result.params[k]) for k, *_ in CV_PARAMETERS] for e in runs]
             bold, tips = runs.index(cur) if cur in runs else None, {}
+        elif self.tabs.currentIndex() == 6:
+            e = self.kin_entry()
+            r = e.result if e else None
+            cols = [(lab, unit, r.series[q]) for q, _, lab, unit in fk.QUANTITIES if q in r.series] if r else []
+            heads = ["Write width", "Write voltage\n(V)", "Q Read 1\n(nC)", "Q Read 2\n(nC)"]
+            heads += [a + (f"\n({u})" if u else "") for a, u, _ in cols] + ["Sheet", "Note"]
+            rows = [[ks.show_width(p.width), show_number(p.voltage) or "–", text(r.Q1[i]), text(r.Q2[i])]
+                    + [text(y[i]) for _, _, y in cols] + [p.sheet, p.note] for i, p in enumerate(r.pulses)] if r else []
+            bold, tips = None, {}
         else:
             good = self.active()
             heads = ["Measurement"] + [f"{a}\n({u})" for _, a, u in PARAMETERS]
@@ -2020,7 +3241,7 @@ class Main(QMainWindow):
         for r, row in enumerate(rows):
             for c, t in enumerate(row):
                 it = QTableWidgetItem(t)
-                if c or self.tabs.currentIndex() == 4:
+                if (c or self.tabs.currentIndex() == 4) and not (self.tabs.currentIndex() == 6 and c >= len(row) - 2):
                     it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if (r, c) in tips:
                     it.setToolTip(tips[r, c])
@@ -2043,6 +3264,13 @@ class Main(QMainWindow):
         self.fm_show.setVisible(key == "fm")
         self.cv_show.setVisible(key == "cv")
         self.cv_x.setVisible(key == "cv")
+        self.kin_show.setVisible(key == "kin")
+        self.kin_y.setVisible(key == "kin" and "kin" in self.kin_show.currentData())
+        wave = key == "kin" and self.kin_show.currentData().startswith("wave")
+        for w in (self.kin_window, self.kin_full, *self.kin_labels):
+            w.setVisible(key == "kin" and not wave)
+        for w in (self.wave_label, self.wave_box, self.wave_ch, self.wave_zero):
+            w.setVisible(wave)
         self.tan_log.setVisible(key == "cv" and "tan" in self.cv_show.currentData())
         self.plots[key].top.addWidget(self.controls)
         self.plots[key].second.addWidget(self.controls2)
@@ -2053,15 +3281,16 @@ class Main(QMainWindow):
         for w in (self.pair, self.pwidth, self.pdelay, *self.time_labels, self.c_a, self.c_b):
             w.setVisible(pund_time)
         for w in (self.pal_label, self.pal, self.spread, self.reverse):
-            w.setVisible(key in ("compare", "fm", "cv"))
+            w.setVisible(key in ("compare", "fm", "cv", "kin"))
         self.c_p.setVisible(key in ("loop", "all") or key == "time" and not pund_time)
-        self.c_j.setVisible(key not in ("compare", "fm", "cv"))
+        self.c_j.setVisible(key not in ("compare", "fm", "cv", "kin"))
         self.c_j.setText("I" if key == "time" else "J")
         self.c_a.setText(self.pair.currentData()[0])
         self.c_b.setText(self.pair.currentData()[1])
         plot, cur, good, show = self.plots[key], self.current(), self.active(), self.show_box.currentData()
         if not self.entries:
-            plot.redraw(None, "Open PUND, DHM, endurance (FM) or C–V files, or drop them here.\n\n.dat   .csv   .txt   .xlsx   .xls")
+            plot.redraw(None, "Open PUND, DHM, endurance (FM) or C–V files of aixACCT or Keithley 4200A, or drop them here.\n"
+                        "Switching kinetics from a Keithley 4200A: menu Kinetics.\n\n.dat   .csv   .txt   .xlsx   .xls")
         elif key == "fm":
             runs = self.active_kind("FM")
             q = self.fm_show.currentData()
@@ -2083,6 +3312,56 @@ class Main(QMainWindow):
             plot.redraw(endurance, "" if parts else
                         "This quantity is not in the ticked files." if runs else
                         "Open or tick an endurance (FM) file to see it here.")
+        elif key == "kin":
+            kin, one = self.kin_ready(), self.kin_entry()
+            q = self.kin_y.currentData()
+            parts = self.kin_show.currentData().split("|")
+            message = ""
+            if one is not None and not wave and not one.result.pulses:
+                message = "The charge could not be calculated for these files (see the note below).\n\nShow → Waveform as saved still works."
+            elif one is None:
+                message = "1. Split the Excel files of the Keithley.\n2. Process the text files."
+            elif "kin" in parts and not any(q in e.result.series for e in kin):
+                message = "Enter the electrode area to see µC/cm²."
+
+            if wave and one is not None:
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                    runs, options = self.wave_runs(one)
+                except DataError as e:
+                    message = str(e)
+                finally:
+                    QApplication.restoreOverrideCursor()
+
+            def kinetics(f):
+                w, h = f.get_size_inches() * 72
+                st = replace(pp.SCREEN, **self.colors())
+                items = self.legend_items(kin)
+                if wave:
+                    p, first = self.wave_run(one), None
+                    f.suptitle(f"{one.label}, " + (self.wave_box.currentText() if p else "all runs" + self.wave_channel(one)), fontsize=11, color=pp.INK)
+                    for i, part in enumerate(parts, 1):               # one above the other, zoomed together
+                        ax = f.add_subplot(len(parts), 1, i, sharex=first)
+                        first = first or ax
+                        pp.draw_waveform(ax, runs, st, part[-1], **options)
+                        if i < len(parts):
+                            ax.set_xlabel("")
+                        elif pp.has_legend(ax):
+                            pp.legend_inside([ax], w - 60, h / len(parts) - 50, st)
+                    return
+                if len(kin) == 1 or "kin" not in parts:
+                    f.suptitle(one.legend, fontsize=11, color=pp.INK)
+                for i, part in enumerate(parts, 1):
+                    ax = f.add_subplot(1, len(parts), i)
+                    if part == "kin":
+                        pp.draw_kinetics(ax, items, st, q, self.looks(kin))
+                    else:
+                        pp.draw_reads(ax, one.result, st, part, self.read_looks(one))
+                        if len(kin) > 1 and len(parts) > 1:
+                            ax.set_title(pp.shorten(one.label, 40), fontsize=10, color=pp.INK)
+                    if pp.has_legend(ax):
+                        pp.legend_inside([ax], w / len(parts) - 60, h - 65, st)
+            plot.redraw(kinetics, message)
         elif key == "cv":
             sweeps = self.active_kind("CV")
             parts = self.cv_show.currentData().split("|")
@@ -2158,12 +3437,12 @@ class Main(QMainWindow):
 
     # ---- export ---------------------------------------------------------
     def export(self):
-        if self.active() or self.active_kind("FM") or self.active_kind("CV"):
+        if any(e.use and e.result for e in self.entries):
             ExportDialog(self, self.active(), self.current()).exec()
 
-    def exported(self, folder, n):
+    def exported(self, folder, n, text=None, parent=None):
         self.statusBar().showMessage(f"Saved {n} files in {folder}", 15000)
-        box = QMessageBox(QMessageBox.Information, APP, f"Saved {n} files in:\n{folder}", parent=self)
+        box = QMessageBox(QMessageBox.Information, APP, text or f"Saved {n} files in:\n{folder}", parent=parent or self)
         b = box.addButton("Open folder", QMessageBox.ActionRole)
         box.addButton(QMessageBox.Close)
         box.exec()
@@ -2220,11 +3499,11 @@ def self_test():
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "out"
         win = Main(QSettings(str(Path(d) / "test.ini"), QSettings.IniFormat))
-        win.add_files(sorted((HERE / "demo").glob("*.dat")), remember=False)
+        win.add_files(demo_files(), remember=False)
         win.show()
         assert win.entries[0].table.path.name in win.windowTitle()
         kinds = {e.table.kind for e in win.entries if e.result}
-        assert kinds == {"PUND", "DHM", "FM", "CV"}, f"demo files: {kinds}"
+        assert kinds == {"PUND", "DHM", "FM", "CV", "KIN"}, f"demo files: {kinds}"
         for i in range(win.tabs.count()):
             win.tabs.setCurrentIndex(i)
             app.processEvents()
@@ -2242,8 +3521,16 @@ def self_test():
         files = list(out.iterdir())
         assert len(files) > 60 and all(f.stat().st_size for f in files), f"only {len(files)} files saved"
         assert {f.suffix for f in files} == {".xlsx", ".txt", ".csv", ".tiff", ".jpg", ".png", ".pdf", ".svg", ".pptx"}
+        from openpyxl import Workbook
+        wb = Workbook()
+        wb.active.title = "Run1"
+        for row in (["VMeasCh1", "TimeOutput"], *([k / 10, k * 5e-9] for k in range(20))):
+            wb.active.append(row)
+        wb.save(Path(d) / "keithley.xlsx")
+        assert ks.KeithleyFile(Path(d) / "keithley.xlsx").save("Run1", 3, 1e-5) == 20
+        assert ks.read_info(Path(d) / "keithley_Run1.txt") == (3, 1e-5)
         assert QSslSocket.supportsSsl(), "no secure connection for the update check"
-        for name in ("GUIDE.md", "LICENSE", "THIRD_PARTY_NOTICES.txt", "ferroview.ico"):
+        for name in ("GUIDE.md", MANUAL, "LICENSE", "THIRD_PARTY_NOTICES.txt", "ferroview.ico"):
             assert (HERE / name).exists(), f"{name} is missing"
         if sys.stdout:                      # None in a windowed .exe
             print(f"{APP} {VERSION}: self test passed, {len(files)} files")

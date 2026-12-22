@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
 """
 PUND, DHM, endurance (FM) and C-V calculations: reading aixACCT files, loops, parameters, saving.
+Keithley 4200A files are read in fe_keithley.py.
 
 There is no interface code here, so it also works from a script or notebook:
 
@@ -55,23 +56,32 @@ class Measurement:
     path: Path
     index: int
     count: int
-    kind: str              # "PUND", "DHM", "FM" (fatigue / endurance) or "CV"
+    kind: str              # "PUND", "DHM", "FM" (fatigue / endurance), "CV" or "KIN" (switching kinetics)
     sets: list             # PUND: the pulses in file order. DHM: loops 1, 2, 3
     meta: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
     columns: dict = field(default_factory=dict)   # FM and CV: column name (as in the file) -> values, by cycle number
-    tag: str = ""                                 # FM: which measurement of the fatigue run, e.g. "1-DHM"
+    tag: str = ""                                 # which measurement of the file, e.g. "1-DHM" of a fatigue run, or the sheet
+    charge: bool = False                          # Keithley: the P of the sets is charge in µC, not yet divided by the area
 
     @property
     def label(self) -> str:
         if self.kind == "FM":
             return self.path.stem + (f"_{self.tag}" if self.tag else "")
-        return self.path.stem + (f"_T{self.index}" if self.count > 1 else "")
+        if self.kind == "KIN":
+            return self.tag
+        return self.path.stem + (f"_{self.tag}" if self.tag else f"_T{self.index}" if self.count > 1 else "")
+
+    @property
+    def needs_thickness(self) -> bool:
+        return not (self.kind == "KIN" or self.kind == "FM" and self.charge)
 
     @property
     def conditions(self) -> str:
         """For example "100 Hz, 8 V"."""
         out = []
+        if self.kind == "KIN":
+            return f"{len(self.sets)} run" + ("s" if len(self.sets) != 1 else "")
         fm = self.kind == "FM"
         if self.kind == "CV":
             for unit, start in (("Hz", "ssfrequency ["), ("V", "max. voltage [")):
@@ -90,6 +100,8 @@ class Measurement:
                 v = hit[1]
                 k = unit == "Hz" and v >= 1000
                 out.append(f"{v / 1000 if k else v:.4g} {'kHz' if k else unit}")
+        if self.kind == "PUND" and self.charge:
+            out.append(f"{self.meta['PUND Rise Time']} rise")
         return ", ".join(out)
 
     @property
@@ -134,6 +146,8 @@ class Options:
     centre_loop: bool = False      # remove a constant vertical offset
     rescale_area: bool = False     # correct P when the tester used another area
     matlab_parameters: bool = False  # PUND Pr/Ec exactly as in the MATLAB script
+    kin_window: float | None = None  # kinetics: use only the first part of the reads, s
+    kin_full: float | None = None    # kinetics: Psw = ΔQ/A that counts as 100 %, µC/cm²
     dhm_loop: int = 1              # 1 = I1/P1 as in the MATLAB scripts, 2 or 3
 
 
@@ -212,7 +226,7 @@ ENDURANCE = [
     ("Shift", "Shift of Ec (imprint)", "E$_{shift}$", "MV/cm", ("Eshift",), True),
     ("Prrel", "Pr,rel+ and Pr,rel−", "P$_{r,rel}$", "µC/cm²", ("Prrel+", "Prrel-"), True),
     ("Psw", "Psw and Pnsw", "P", "µC/cm²", ("Psw", "Pnsw"), False),
-    ("dPsw", "Psw − Pnsw", "P$_{sw}$ − P$_{nsw}$", "µC/cm²", ("dPsw",), True),
+    ("dPsw", "Psw − Pnsw (switching polarization)", "P$_{sw}$ − P$_{nsw}$", "µC/cm²", ("dPsw",), True),
     ("Jpk", "Peak current density", "J$_{peak}$", "A/cm²", ("Jpk+", "Jpk-"), True),
     ("Pmax", "Pmax+ and Pmax−", "P$_{max}$", "µC/cm²", ("Pmax+", "Pmax-"), True),
     ("W", "Loss energy", "W$_{loss}$", "µJ/cm²", ("Wloss",), True),
@@ -389,8 +403,11 @@ def _repair_time(sets, notes):
 
 
 def load_file(path) -> list:
-    """Read every PUND and DHM table in a file."""
+    """Read every measurement in a file."""
     path = Path(path)
+    import fe_keithley                    # it needs the classes above
+    if keithley := fe_keithley.load(path):
+        return keithley
     rows = _read_rows(path)
     first = next((c for r in rows for c in _cells(r) if c), "")
     if first.lower().startswith("leakage"):
@@ -435,7 +452,8 @@ def load_file(path) -> list:
 
     blocks = [b for b in blocks if b[1]]
     if not blocks:
-        raise DataError('No data table found. The file needs a header row that starts with "Time [s]".')
+        raise DataError('No measurement was recognised. aixACCT files need a header row that starts with "Time [s]"; Keithley files need '
+                        "columns for time, voltage and current, or iteration, P, U, N and D.")
 
     found, numeric = [], 0
     for header, data, meta in blocks:
@@ -447,16 +465,28 @@ def load_file(path) -> list:
         if kind and max(m[q][0] for m in cmap for q in m) < M.shape[1]:
             sets = [PulseSet(*(M[:, m[q][0]] * m[q][1] for q in "tVIP")) for m in cmap]
             if kind == "PUND":
+                named = sum(bool(re.match(r"time\b", c, re.I)) for c in _cells(header or [])) >= 4
+                if not named and not _looks_like_pund(sets):
+                    continue                      # many columns, but something else
                 _repair_time(sets, notes)
             found.append(Measurement(path, 0, 0, kind, sets, meta, notes))
     if not found:
-        raise DataError(f"Found {numeric} numeric columns. PUND needs at least 16 (time, V, I, P for four pulses) "
+        raise DataError(f"No measurement was recognised. Found {numeric} numeric columns. PUND needs at least 16 (time, V, I, P for four pulses) "
                         "and DHM at least 5 (time, V+, V−, I1, P1).")
     for i, t in enumerate(found, 1):
         t.index, t.count = i, len(found)
     if len(endurance) == 1 and not endurance[0].tag:
         endurance[0].tag = "FM"          # tells it apart from the loops of the same file
     return endurance + cv + found
+
+
+def _looks_like_pund(sets):
+    """The voltage of the first four pulses is + + − − or − − + +."""
+    tops = []
+    for s in sets[:4]:
+        v = s.V[np.isfinite(s.V)]
+        tops.append(np.sign(v[np.argmax(np.abs(v))]) if v.size else 0)
+    return tops in ([1, 1, -1, -1], [-1, -1, 1, 1])
 
 
 def _load_cv(path, rows) -> list:
@@ -620,6 +650,8 @@ def _clean(*arrays):
 
 def tester_area_um2(table: Measurement):
     """Area the tester divided by: from the header, else worked out from I(t) and P(t)."""
+    if table.charge:
+        return None, ""
     if table.file_area_um2:
         return table.file_area_um2, "stored in the file"
     if not table.sets:
@@ -647,7 +679,9 @@ def process(table: Measurement, area_um2: float, thickness_nm: float,
     opt = options or Options()
     if not (np.isfinite(area_um2) and area_um2 > 0):
         raise DataError("Enter an electrode area greater than 0 µm².")
-    if not (np.isfinite(thickness_nm) and thickness_nm > 0):
+    if not table.needs_thickness and thickness_nm is None:
+        thickness_nm = np.nan
+    elif not (np.isfinite(thickness_nm) and thickness_nm > 0):
         raise DataError("Enter a film thickness greater than 0 nm.")
 
     if table.kind == "CV":
@@ -658,7 +692,10 @@ def process(table: Measurement, area_um2: float, thickness_nm: float,
 
 
 def _area_factor(table, area_um2, thickness_nm, opt, notes):
-    """The tester already divided by its own area to get P. Returns the correction, or 1."""
+    """The tester already divided by its own area to get P. Returns the correction, or 1.
+    Keithley files hold charge: there the factor is 1/area."""
+    if table.charge:
+        return 1 / (area_um2 * 1e-8)
     factor = 1.0
     a_test, how = tester_area_um2(table)
     if a_test and abs(a_test / area_um2 - 1) > 0.03:
@@ -739,7 +776,17 @@ def _process_cv(table, area_um2, thickness_nm):
     return CVResult(V, E, series, area_um2, thickness_nm, {k: float(v) for k, v in p.items()}, notes)
 
 
+def _process_charges(table, area_um2, thickness_nm):
+    """Keithley endurance: P, U, N, D in coulomb for every cycle number."""
+    k = 1e6 / (area_um2 * 1e-8)           # C -> µC/cm²
+    P, U, N, D, Q = (table.columns[f"{x} [C]"] * k for x in ("P", "U", "N", "D", "Qsw"))
+    series = {"Pr+": (P - U) / 2, "Pr-": (N - D) / 2, "2Pr": Q, "Psw": (P - N) / 2, "Pnsw": (U - D) / 2, "dPsw": Q}
+    return Endurance(table.columns["Cycles"], series, area_um2, thickness_nm, list(table.notes))
+
+
 def _process_endurance(table, area_um2, thickness_nm, opt):
+    if table.charge:
+        return _process_charges(table, area_um2, thickness_nm)
     notes = list(table.notes)
     factor = _area_factor(table, area_um2, thickness_nm, opt, notes)
     field_, area = 10 / thickness_nm, area_um2 * 1e-8         # V -> MV/cm, cm²
@@ -775,6 +822,13 @@ def _process_dhm(table, area_um2, thickness_nm, opt):
     E = V / (thickness_nm * 1e-7) / 1e6
     J = I / (area_um2 * 1e-8)
     P = P * _area_factor(table, area_um2, thickness_nm, opt, notes)
+    if table.charge:
+        # the charge is counted from the first point, so its zero has no meaning: put it halfway between the extremes
+        net = P[-1] - P[0]
+        P = P - (P.max() + P.min()) / 2
+        if abs(net) > 0.1 * np.ptp(P):
+            notes.append(f"The loop does not close: {net:+.4g} µC/cm² is left at its end. This is leakage, or the film was not "
+                         "poled before the loop. Pr and Ec are then only approximate.")
 
     # The loop visits one field peak first (k1, sign s1) and then the other (k2)
     k1, k2 = sorted((int(np.argmax(E)), int(np.argmin(E))))
@@ -831,6 +885,11 @@ def _process_pund(table, area_um2, thickness_nm, opt):
 
     factor = _area_factor(table, area_um2, thickness_nm, opt, notes)
     P_pos, P_neg = P_pos * factor, P_neg * factor
+    if table.charge:                      # each branch runs from −Pr to +Pr, so 2Pr is the mean of P − U and N − D
+        P_pos, P_neg = (x - (x[0] + x[-1]) / 2 for x in (P_pos, P_neg))
+        qsw = _num(table.meta.get("Qsw [C]")) * 1e6 * factor
+        if np.isfinite(qsw):
+            notes.append(f"Qsw calculated by the Keithley: {qsw:.4g} µC/cm² with your area (compare with 2Pr).")
 
     if opt.centre_loop:
         shift = np.mean([P_pos[0], P_pos[-1], P_neg[0], P_neg[-1]])
@@ -873,7 +932,7 @@ def pulse_train(table: Measurement, field: str, n: int, width_s=None, delay_s=No
     """Pulses one after the other with an empty gap between them.
 
     The real waits between pulses are often a million times longer than the pulses,
-    so the gap is drawn with length delay_s (None = half a pulse).
+    so the gap is drawn with length delay_s (None = half a pulse; Keithley files: the real wait).
     Returns t, y (NaN inside the gaps) and [(start, end), ...] of every pulse.
     """
     ts, ys, regions, cursor = [], [], [], 0.0
@@ -882,7 +941,7 @@ def pulse_train(table: Measurement, field: str, n: int, width_s=None, delay_s=No
         if t.size < 2:
             continue
         if regions:
-            gap = t[-1] / 2 if delay_s is None else delay_s
+            gap = delay_s if delay_s is not None else max(0.0, p.t[0] - last) if table.charge else t[-1] / 2
             ts.append(np.linspace(cursor, cursor + gap, 5))
             ys.append(np.full(5, np.nan))
             cursor += gap
@@ -890,6 +949,7 @@ def pulse_train(table: Measurement, field: str, n: int, width_s=None, delay_s=No
         ys.append(y)
         regions.append((cursor, cursor + t[-1]))
         cursor += t[-1]
+        last = p.t[-1]
     if not regions:
         raise DataError("No valid pulses to plot.")
     return np.concatenate(ts), np.concatenate(ys), regions

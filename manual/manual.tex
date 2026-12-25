@@ -1,0 +1,531 @@
+% SPDX-License-Identifier: GPL-3.0-only
+% FerroView user manual. Build it with:  python manual/make_manual.py   (needs XeLaTeX; it also makes the pictures)
+\documentclass[11pt,a4paper]{article}
+\providecommand{\ver}{0.0}\providecommand{\when}{\today}
+\usepackage{amsmath,amssymb}
+\usepackage{fontspec}
+\setmainfont{Latin Modern Roman}\setsansfont{Latin Modern Sans}\setmonofont{Latin Modern Mono}
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{graphicx,float,xcolor,tikz,booktabs,tabularx,enumitem,microtype,parskip,caption,fancyhdr,needspace}
+\definecolor{ferro}{HTML}{1B7F45}\definecolor{mark}{HTML}{C2185B}\definecolor{url}{HTML}{174F9C}
+\usepackage[colorlinks,linkcolor=ferro,citecolor=ferro,urlcolor=url,pdftitle={FerroView \ver\ User Manual},pdfauthor={Shahbaz Afzal},pdfsubject={Analysis of ferroelectric measurements}]{hyperref}
+\newcommand{\ui}[1]{{\sffamily\bfseries #1}}                      % buttons, menus and fields
+\newcommand{\doi}[1]{\href{https://doi.org/#1}{doi:#1}}
+\newcommand{\code}[1]{{\ttfamily #1}}
+\newcommand{\shot}[3]{\begin{figure}[H]\centering{\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.3pt}\fcolorbox{black!25}{white}{\includegraphics[width=#1\linewidth]{img/#2.png}}}\caption{#3}\end{figure}}
+\newenvironment{tab}[1]{\par\addvspace{4pt}\noindent\small\renewcommand{\arraystretch}{1.22}\tabularx{\linewidth}{#1}\toprule}{\bottomrule\endtabularx\par\addvspace{6pt}}
+\newsavebox{\hintbox}
+\newenvironment{hint}{\par\addvspace{4pt}\begin{lrbox}{\hintbox}\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}}{\end{minipage}\end{lrbox}\noindent\fcolorbox{ferro}{ferro!6}{\usebox{\hintbox}}\par\addvspace{6pt}}
+\setlist{itemsep=2pt,topsep=3pt,parsep=0pt}
+\captionsetup{font=small,labelfont=bf,skip=5pt}
+\graphicspath{{./}}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\small\itshape FerroView \ver\ User Manual}\fancyhead[R]{\small\itshape\nouppercase{\leftmark}}\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}\setlength{\headheight}{14pt}
+\setcounter{tocdepth}{2}\newcommand{\tight}{\setlength{\parskip}{0pt}}\emergencystretch=2em
+\begin{document}
+\begin{titlepage}\centering
+\vspace*{32mm}
+\includegraphics[width=34mm]{../assets/ferroview_logo.png}\par\vspace{14mm}
+{\Huge\bfseries FerroView\par}\vspace{5mm}
+{\LARGE User Manual\par}\vspace{4mm}
+{\Large Version \ver\par}\vspace{14mm}
+{\large From tester file to finished figure: PUND, hysteresis, endurance, C--V,\\DC I--V and switching kinetics of ferroelectric capacitors\par}
+\vfill
+{\large\bfseries Shahbaz Afzal\par}\vspace{2mm}
+PhD student in Professor Changjian LI's group\\
+Department of Materials Science and Engineering\\
+Southern University of Science and Technology (SUSTech), Shenzhen, China\par\vspace{4mm}
+\href{https://connectlattice.net}{connectlattice.net}\quad\textbullet\quad\href{mailto:shahbazafzal2216@gmail.com}{shahbazafzal2216@gmail.com}\par\vspace{4mm}
+\when\par\vspace{12mm}
+\end{titlepage}
+\setcounter{page}{2}
+{\small\tight\tableofcontents}
+\vspace{8mm}
+\noindent All pictures show made-up curves, not measured data. The program itself contains no data. Words in \ui{bold sans serif} are buttons, menus and fields in the program.
+\clearpage
+\needspace{8\baselineskip}
+\section{Install FerroView}\label{install}
+You need 64-bit Windows 10 or 11. Python and an administrator password are not needed.
+
+\begin{enumerate}
+  \item Open \href{https://github.com/connectlattice/FerroView/releases}{github.com/connectlattice/FerroView/releases}.
+  \item Under \textbf{Assets}, download the file that ends in \code{\_Setup.exe}.
+  \item Start it and follow the steps. The Start menu, and the desktop if you tick it, then have an icon with the version, such as \emph{FerroView \ver}.
+\end{enumerate}
+
+\begin{hint}
+\textbf{Windows shows a blue warning?} The program is not signed, so Windows does not know it. Download it only from the page above, then choose \ui{More info} and \ui{Run anyway}.
+\end{hint}
+
+\textbf{No permission to install?} Download the file that ends in \code{\_Portable.exe} and start it directly. It opens more slowly.
+
+\subsection{Update}
+Choose \ui{Help $\rightarrow$ Check for updates}, download the new Setup file and run it. It replaces the older version, so only one FerroView stays on the PC. FerroView goes online only when you choose this, and sends nothing about you or your data.
+
+\subsection{Remove}
+Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarrow$ FerroView $\rightarrow$ Uninstall}. Your measurement files are not touched.
+
+\needspace{8\baselineskip}
+\section{First steps}\label{first}
+\begin{enumerate}
+  \item Start FerroView. The start screen shows the version while the program loads. Then drop your files on the window, or click \ui{Open files\ldots{}}
+  \item Look at the column \ui{Status}. If it says \emph{Needs values}, enter area and thickness (Section~\ref{area}).
+  \item Click a row to see its plot. Choose the kind of plot with the tabs.
+  \item Click \ui{Export\ldots{}} to save figures and data, or \ui{Open in Origin} to draw the visible plot in Origin.
+\end{enumerate}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+  \node[anchor=north west,inner sep=0,draw=black!25] (m) {\includegraphics[width=0.92\linewidth]{img/main.png}};
+  \begin{scope}[shift={(m.north west)},x={(m.north east)},y={(m.south west)}]
+    \foreach \n/\x/\y in {1/0.017/0.42,2/0.2/0.42,3/0.2/0.562,4/0.2/0.76,5/0.775/0.083,6/0.883/0.168,7/0.82/0.76,8/0.6/0.96,9/0.386/0.054}
+      \node[circle,fill=mark,text=white,font=\sffamily\bfseries\scriptsize,inner sep=1.6pt,minimum size=4.6mm] at (\x,\y) {\n};
+  \end{scope}
+\end{tikzpicture}
+\caption{The main window with a PUND measurement. The numbers are explained in the table below.}
+\end{figure}
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.05\linewidth}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{No.} & \textbf{Part} & \textbf{What it does} \\ \midrule
+  1 & Tick box & Only ticked rows are compared and exported. Click the name to select a row. \\
+  2 & File list & One row per measurement: color, type, area, thickness and status. Area and thickness can be edited in the list. \\
+  3 & Area and thickness & Type values once and use them for all or for the selected rows. \\
+  4 & Analysis & DHM loop, PUND pulse order, and how $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ are read. \\
+  5 & Tabs & Loop, Compare, All, Transient, Endurance, C--V, DC IV, Kinetics, Fitting. \\
+  6 & Show, Axes, colors & What is plotted, the axis ranges, and the curve colors. \\
+  7 & Notes & What you should know about the selected file. \\
+  8 & Results & \ui{Copy table} copies all values for Origin or Excel. \\
+  9 & Export\ldots{} & Saves figures and data of the ticked rows. \ui{Open in Origin} is next to it. \\
+\end{tab}
+
+\subsection{The four words in the Status column}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{OK} & The measurement was calculated. \\
+  \textbf{Check note} & It was calculated, but something needs your attention. Read the note below the plot. \\
+  \textbf{Needs values} & Area or thickness is missing. \\
+  \textbf{Error} & It could not be calculated. Select the row to see why. \\
+\end{tab}
+
+\needspace{8\baselineskip}
+\section{Files you can open}\label{files}
+Open files with \ui{Open files}, open a whole folder with \ui{Import $\rightarrow$ Folder}, or drop them on the window. You can mix all types. FerroView finds the type from the data; you do not choose it.
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.17\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+  \textbf{Tester} & \textbf{Measurement} & \textbf{File} & \textbf{You enter} \\ \midrule
+  aixACCT TF Analyzer & PUND, DHM, endurance (FM), C--V & text export \code{.dat}, \code{.txt}, \code{.csv}, or the same table in Excel & usually nothing: area and thickness are in the file \\
+  Keithley 4200A & hysteresis (DHM), PUND & Excel or text & area, thickness \\
+  Keithley 4200A & endurance & Excel or text & area \\
+  Keithley 4200A & custom fatigue test FM-DHM (Section~\ref{fmdhm}) & export folder with \code{.csv} files, or Excel & thickness \\
+  Keithley 2636, 4200A and others & DC I--V & Excel, \code{.csv} or text & area, thickness \\
+  Keithley 4200A & switching kinetics & Excel, split into text files first (Section~\ref{kin}) & waveform, write voltage, area \\
+\end{tab}
+
+\textbf{Several measurements in one file:} an aixACCT file with a frequency series, or a Keithley workbook with several runs, gives one row per measurement.
+
+\subsection{Columns of Keithley files}
+If a column name has a unit, such as \code{Time\_us} or \code{Current (mA)}, FerroView uses it. Without a unit, seconds, volts and amperes are assumed.
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+  \textbf{Measurement} & \textbf{Needed columns} & \textbf{Keithley test, for example} \\ \midrule
+  Hysteresis & \code{Vforce} \code{Imeas} \code{Time} & \code{doubleSweepSeg} \\
+  PUND & \code{V} \code{I} \code{t} & \code{pundTest} \\
+  Endurance & \code{iteration} \code{P} \code{U} \code{N} \code{D} & \code{pundEndurance} \\
+  Hysteresis or PUND from another pulse test & \code{VMeasCh1} \code{IMeasCh2} \code{TimeOutput} & any PMU test \\
+\end{tab}
+
+\subsection{Custom fatigue test FM-DHM}\label{fmdhm}
+These are the files of the user module \code{FE\_FatigueDHM}. At chosen cycle numbers it measures three loops: A starts with positive voltage, B and C start with negative voltage. Open the whole export folder, or drop its files together.
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{File} & \textbf{What you get} \\ \midrule
+  \code{dhm\_NNN\_Mcyc.csv} & The loops at M cycles, with the measured current. \ui{DHM loop} 1, 2 and 3 are the loops A, B and C. \\
+  \code{summary.csv} & Pr, Ec, Psw, Pnsw and the peak current against the cycles, in the tab \ui{Endurance}. \\
+  Excel file of Clarius & The same table, and loop A at every cycle number with 200 points. It has no current; FerroView shows the slope of the polarization instead, so sharp peaks are lower than measured. \\
+\end{tab}
+
+The electrode area is read from \code{summary.csv}, so keep it in the same folder, or from the \code{Settings} sheet. Type the film thickness. The file \code{progress.log} is skipped.
+
+The values at 0 cycles have no place on a logarithmic axis. To see them, set the scale of the cycle axis to \ui{Linear} with \ui{Axes}. How Pr is calculated, and what leakage does to it, is in Section~\ref{fmdhmcalc}.
+
+\needspace{8\baselineskip}
+\section{Area and thickness}\label{area}
+Type the values, then click \ui{Apply to all} or \ui{Apply to selected}. For a round pad, type its diameter; the area is calculated.
+
+\ui{Use file values} goes back to the values in the file. You can also edit a single number in the file list.
+
+\shot{0.60}{area}{A 40~µm pad and a 10~nm film.}
+
+\subsection{What the area changes}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+  \textbf{Tester} & \textbf{P} & \textbf{J} \\ \midrule
+  \textbf{aixACCT} & Already calculated by the tester with \emph{its} area. Your area does not change P, unless you tick \ui{Correct P for my electrode area}. & uses your area \\
+  \textbf{Keithley} & uses your area, because the file holds only current and charge & uses your area \\
+\end{tab}
+
+\begin{hint}
+\textbf{Check the area first when values look strange.} If the area is 4 times too small, $2P_{\mathrm{r}}$ of a Keithley file is 4 times too large. A pad diameter of 20~µm instead of 40~µm does exactly this.
+\end{hint}
+
+\textbf{Two top pads in series} through a floating bottom electrode: enter twice the film thickness, because the voltage drops across two films.
+
+\needspace{8\baselineskip}
+\section{Hysteresis and PUND}\label{loops}
+
+\subsection{See one loop}
+Tab \ui{Loop}. Choose under \ui{Show} whether P--E and J--E are two plots, one plot with two axes, or only one of them.
+
+\shot{0.80}{keithley}{A Keithley PUND file. The note compares $2P_{\mathrm{r}}$ with $Q_{\mathrm{sw}}$ calculated by the Keithley.}
+
+\subsection{Compare several loops}
+Tick the rows and open the tab \ui{Compare}. The tab \ui{All} shows every ticked measurement in its own small plot.
+
+\shot{0.80}{compare}{Four loops in the tab \ui{Compare}.}
+
+\subsection{See voltage and current against time}
+Tab \ui{Transient}. For PUND it shows the pulse trains, and P against U or N against D. For hysteresis it shows voltage, current and polarization; Keithley files show the charge Q.
+
+\shot{0.80}{transient}{PUND: the first pulse P contains the switching current and everything else. U contains only everything else. Their difference is the switching current.}
+
+\subsection{Settings under Analysis}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \ui{DHM loop} & aixACCT files hold up to three loops. Loop 1 is the usual choice. \\
+  \ui{PUND pulse order} & Choose N, D, P, U if the test started with the negative pulses. \\
+  \ui{PUND Pr and Ec} & \emph{Follow each pulse} is recommended. The other setting repeats older MATLAB scripts. \\
+  \ui{Centre loop vertically} & Removes a constant offset, so that $P_{\mathrm{r}}^{+}$ and $P_{\mathrm{r}}^{-}$ have the same size. Keithley hysteresis loops are always centred between their highest and lowest point, because the file does not contain the starting polarization. \\
+\end{tab}
+
+\needspace{8\baselineskip}
+\section{Endurance}\label{fm}
+Tab \ui{Endurance}. Choose the quantity under \ui{Show}. Several ticked files are drawn together, and the table lists every cycle number of the selected file.
+
+\shot{0.80}{keithley_fm}{Endurance from a Keithley 4200A: wake-up, then fatigue.}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{Tester} & \textbf{What is available} \\ \midrule
+  aixACCT & $P_{\mathrm{r}}$, $2P_{\mathrm{r}}$, $E_{\mathrm{c}}$, imprint shift, $P_{\mathrm{sw}}$ and $P_{\mathrm{nsw}}$, peak current, permittivity, resistance, loss energy \\
+  Keithley & $P_{\mathrm{r}}$, $2P_{\mathrm{r}}$, $P_{\mathrm{sw}}$, $P_{\mathrm{nsw}}$, $P_{\mathrm{sw}}$ $-$ $P_{\mathrm{nsw}}$ \\
+\end{tab}
+
+\textbf{$P_{\mathrm{sw}}$ $-$ $P_{\mathrm{nsw}}$} is the switching polarization. For a Keithley file it is $Q_{\mathrm{sw}}$ divided by the area. Filled points show the positive value or $P_{\mathrm{sw}}$; open points show the negative value or $P_{\mathrm{nsw}}$.
+
+aixACCT writes the state before cycling as 0.1 cycles. The Keithley cycle numbers are used exactly as saved.
+
+\needspace{8\baselineskip}
+\section{C--V and $\tan\delta$}\label{cv}
+Tab \ui{C--V}. It shows capacitance, relative permittivity $\varepsilon_{\mathrm{r}}$, loss $\tan\delta$, capacitance per area and $d_{33}$, against voltage or field.
+
+\shot{0.80}{cv}{Capacitance and $\tan\delta$ against voltage.}
+\begin{itemize}
+  \item $\varepsilon_{\mathrm{r}}$ depends on area and thickness. Check both.
+  \item If $\tan\delta$ is above 1, a note appears: leakage dominates there, so C and $\varepsilon_{\mathrm{r}}$ are not reliable.
+  \item Another note appears if the AC voltage is more than 10 \% of the largest bias.
+  \item \ui{Log $\tan\delta$} is useful when $\tan\delta$ covers a wide range.
+\end{itemize}
+
+\needspace{8\baselineskip}
+\section{DC I--V}\label{iv}
+The tab \ui{DC IV} shows leakage and breakdown measurements. Click \ui{Open DC IV files\ldots{}} or drop the files on the window. Excel, CSV and text files work.
+
+FerroView looks for columns with voltage and current and ignores everything else in the file. Names such as \code{AnodeV} and \code{AnodeI} (4200A), \code{Voltage (V)} and \code{Current (A)}, or \code{SMUA\_V} and \code{SMUA\_I} are recognized. Units in the names, such as mV or nA, are used.
+
+\shot{0.95}{iv}{Two made-up sweeps, one with both polarities and one with positive voltage only.}
+\begin{itemize}
+  \item \textbf{J and E} need the electrode area and the film thickness (Section~\ref{area}). Until you enter them, the plot shows $I$--$V$.
+  \item \textbf{Show} has $|J|$--$E$ and $|I|$--$V$ on a log scale, $J$--$E$, $I$--$V$, and both scales side by side.
+  \item \textbf{The table} lists the values at the highest and lowest voltage, and $|J|$ at the field that you type under \ui{List |J| at}, where the sweep passes it for the first time.
+  \item \textbf{A note appears} if the current stays at one value, which is probably the compliance limit, or if it jumps, which can be switching or a breakdown.
+  \item \textbf{Files without column names}, as from the Keithley 2636, need the voltage in the first column and the current in the second.
+\end{itemize}
+
+\needspace{8\baselineskip}
+\section{Switching kinetics}\label{kin}
+A kinetics test repeats the same waveform and changes only the width of the write pulse: pre-pole, write, Read 1, Read 2. The switched charge is Read 1 $-$ Read 2. The Keithley saves an Excel file in which \textbf{each sheet is one write pulse}.
+
+The work has two steps. Both are in the menu \ui{Kinetics} and at the top of the tab \ui{Kinetics}.
+
+\subsection{Step 1: split the Excel files}
+Click \ui{1. Split Excel files\ldots{}} and choose one or more files. Every sheet becomes a text file in the same folder. For example, \code{HZO.xlsx} with the sheet \code{Run101} gives \code{HZO\_Run101.txt}. The Excel files are not changed.
+
+\subsection{Step 2: process the text files}
+\begin{enumerate}
+  \item Click \ui{2. Process text files\ldots{}} and select all text files of \textbf{one} sweep. Ctrl+A selects all files in a folder.
+  \item FerroView shows which pulses were saved.
+  \item Choose the \ui{Waveform}. The first time, click \ui{Create or edit\ldots{}} (see ``The waveform'' below).
+  \item Type the \ui{Write voltage}. It is not in the Keithley file.
+  \item Check the first width, the last width and the number of files, then click \ui{Fill the table}. FerroView finds the write width of every file.
+  \item Look at the widths in the table, then click \ui{Process}.
+\end{enumerate}
+
+\shot{0.70}{process}{The widths were read from the time column of the files.}
+\textbf{To enter the widths yourself}, choose \ui{Manual}. You can copy the list from Excel, click the first width cell and press Ctrl+V.
+
+\textbf{If the number of files, the first or the last width is wrong}, FerroView shows an error and fills nothing. You can process the same files again at any time to correct something.
+
+\subsection{The waveform}
+Enter the values of your Keithley test: the delay before the first pulse, and for each pulse voltage, rise, width, fall and the delay after it. The drawing changes while you type.
+
+\shot{0.80}{waveform}{The waveform of a Keithley test. Pulses with dashed lines were not saved.}
+\begin{itemize}
+  \item \textbf{Tick the pulses that were saved.} With HZO this is often only Read 1 and Read 2, because a long pre-pole does not fit in the memory of the Keithley. With AlScN the pre-pole can often be saved too.
+  \item Triangular reads have the width 0.
+  \item A write width is the flat top, without rise and fall.
+  \item Type times with their unit, such as \code{100~ns}, \code{5~µs} or \code{1~ms}.
+\end{itemize}
+
+\textbf{One waveform for many voltages.} Save the waveform once. For the files of the next voltage, choose the same waveform and type only the new write voltage. \ui{Export\ldots{}} and \ui{Import\ldots{}} move a waveform to another computer.
+
+\subsection{Which steps between the widths?}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{From the files} & FerroView reads each width from the time column. This also works for irregular steps, and is recommended. \\
+  \textbf{Logarithmic, Linear, 1-2-5-10} & FerroView calculates the widths from the first and last width and the number of files, and compares them with the time column. \\
+\end{tab}
+
+\subsection{Read the result}
+\shot{0.95}{kinetics}{Left: the switching current of every write width. Right: the switched charge or polarization against the write width.}
+\begin{itemize}
+  \item \textbf{$P_{\mathrm{sw}}$ = $\Delta Q/A$} needs the electrode area. When everything switches, it equals $2P_{\mathrm{r}}$.
+  \item \textbf{$\Delta Q/2A$} is half of it and can be compared with $P_{\mathrm{r}}$.
+  \item \textbf{Switched fraction:} 100 \% is the longest write, unless you type another value under \ui{100 \% is}.
+  \item \textbf{Several voltages:} each one is its own row. Tick them to compare the curves.
+  \item \textbf{Charge during the read} should end flat. If it keeps rising, leakage is counted as switching. Then use only the first part of the read with \ui{Use first}.
+\end{itemize}
+
+\subsection{See the waveform as it was saved}
+Choose \ui{Show $\rightarrow$ Waveform as saved}. You see the voltage of Ch1 and the current of Ch2, exactly as in the file. Gray parts were not saved. This also works for a single text file that is not processed yet: open it with \ui{Open files}.
+
+\shot{0.62}{wave}{One run as it was saved: voltage of Ch1 and current of Ch2.}
+
+\needspace{8\baselineskip}
+\section{Fitting: KAI, NLS and SNNG}\label{fit}
+The tab \ui{Fitting} compares switching curves of different voltages and fits them with three models. It opens the Excel files that FerroView saved after processing.
+
+\begin{enumerate}
+  \item Process the data in the tab \ui{Kinetics} (Section~\ref{kin}). Click \ui{Export} and keep \ui{Plotted data for Origin, Excel} ticked. This saves \code{Origin\_data.xlsx}.
+  \item In the tab \ui{Fitting}, click \ui{Open processed files\ldots{}} and choose the file. You can choose several files together, for example one for each voltage.
+  \item Each curve is divided by its own last value, so every curve ends at 1. All ticked curves are in one plot.
+  \item Click a model: \ui{KAI, n~=~2}, \ui{KAI, free n}, \ui{NLS} or \ui{SNNG}. The fits appear in the plots, and the parameters in the table.
+\end{enumerate}
+
+\shot{1.00}{fitting}{Made-up curves at four voltages with the NLS fit. The dashed line is the FWHM of the KAI model with $n=2$.}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{Plot under Show} & \textbf{What it shows} \\ \midrule
+  \textbf{Normalized polarization} & symbols: your data, solid lines: the fit, against $\log t$ \\
+  \textbf{Distribution function} & $F(\log t_0)$, the switching times of the regions. Only NLS has it, because KAI has one switching time. \\
+  \textbf{Nucleation rate} & $\dot N$ divided by its highest value, only for SNNG \\
+  \textbf{Rate of change $\mathrm{d}f/\mathrm{d}\log t$} & the slope of the first plot, for the data (open points) and the fit \\
+  \textbf{FWHM against voltage} & the full width at half maximum of $\mathrm{d}f/\mathrm{d}\log t$, or of F ($=2w$) \\
+\end{tab}
+
+\shot{1.00}{snng}{Made-up abrupt switching with the SNNG fit. At 36~V the nucleation rate peaks after the domains meet, and the FWHM is far below 0.53.}
+\begin{itemize}
+  \item \textbf{SNNG} is for abrupt switching. Set $m$ next to the button, or choose \ui{m fitted} (the lowest value), which needs many points on the steep part.
+  \item \textbf{Which model?} Compare $R^2$ in the table. An FWHM far above 0.53 decades, or one that changes with the voltage, speaks for NLS~\cite{yang}. Switching that is steeper than KAI with $n=2$ (FWHM below 0.53) speaks for SNNG~\cite{yazawa}. The equations are in Section~\ref{fits}.
+  \item \textbf{Not saturated at the last point:} this note means that the curve is probably still rising at the longest write. Its last value counts as 100 \% anyway, so $w$ and the FWHM come out too small. Measure longer writes if you can.
+  \item \textbf{Voltage missing or wrong?} Click it in the table and type the right one.
+  \item \textbf{Export} saves the normalized data, the fitted curves and the parameters in one Excel file, together with the figures.
+\end{itemize}
+
+\needspace{8\baselineskip}
+\section{Axes, colors and legends}\label{look}
+
+\subsection{Axes}
+Click \ui{Axes\ldots{}} above the plot. Type \emph{From}, \emph{To} and \emph{Increment}. Empty fields are automatic; the gray number is the present value. A log scale is available for |J| and $\tan\delta$.
+
+After zooming with the magnifier, \ui{Use zoomed view} takes over this range. The house symbol shows everything again.
+
+\shot{0.75}{axes}{The window \ui{Axes}.}
+
+\subsection{Colors and legends}
+\begin{itemize}
+  \item \textbf{All curves:} choose a palette under \ui{Colors}. Many palettes of Origin are included, such as Candy, Viridis and Maple.
+  \item \textbf{Spread} uses the whole palette, which is good for a series. \textbf{Reverse} turns the order around.
+  \item \textbf{One curve:} click its color in the file list.
+  \item \textbf{P, J and pulses:} use the small color buttons above the plot.
+  \item \textbf{Your own palette:} \ui{Tools $\rightarrow$ My palettes\ldots{}}
+  \item \textbf{Legend:} it is placed inside the plot where there is room. For your own text, right-click a row and choose \ui{Legend text}.
+\end{itemize}
+
+\needspace{8\baselineskip}
+\section{Export and Origin}\label{export}
+Tick the rows you want, then click \ui{Export}. The preview shows the figure as it will be saved.
+
+\shot{0.88}{export}{The \ui{Export} window with its preview.}
+\begin{enumerate}
+  \item Tick what you want to save.
+  \item Set the size, text, lines and resolution. FerroView remembers them. The standard is 80 $\times$ 60~mm, 18~pt labels, 12~pt numbers, a 2~pt frame and 600~dpi.
+  \item Choose the file types. TIFF, JPG and PNG can have up to 1000~dpi. PDF and SVG stay sharp at any size and can be edited. PowerPoint puts all figures in one file.
+  \item Choose the folder and click \ui{Export}.
+\end{enumerate}
+
+\subsection{Data for Origin}
+\code{Origin\_data.xlsx} has one sheet per plot. The columns are X, Y, X, Y, and so on. The first three rows are the long name, the unit and the legend text. After importing, set the columns to XY XY. In the sheets Endurance and C-V, each file has one X column followed by all its Y columns.
+
+\subsection{Open in Origin}
+If Origin or OriginPro 2021 or later is on the same PC, \ui{Open in Origin} draws the visible plot there. Origin starts by itself if it is closed, which can take half a minute. In an open Origin, a new workbook and a new graph are added to your project.
+
+\begin{itemize}
+  \item The graph can be changed like any Origin graph. Its numbers are in the workbook.
+  \item Curves, colors, legend, axis titles, ranges, scales and the second Y axis are taken over. Size, text size and line width are those of the Export window.
+  \item Shaded parts get thin dashed lines at their ends. Texts can sit a little differently.
+\end{itemize}
+
+\needspace{8\baselineskip}
+\section{How the values are calculated}\label{calc}
+The electric field and the current density follow from the film thickness $d$ and the electrode area $A$:
+\begin{equation}
+  E = \frac{V}{d}, \qquad J = \frac{I}{A}.
+\end{equation}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.2\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{Value} & \textbf{Definition} \\ \midrule
+  $P_\mathrm{r}$ & $P$ when the field first returns to zero after the peak \\
+  $2P_\mathrm{r}$ & $P_\mathrm{r}^{+}-P_\mathrm{r}^{-}$, the change when the whole film switches from one state to the other \\
+  $E_\mathrm{c}$ & $E$ where $P$ crosses zero while the film switches \\
+  $E$ at $J$ peak & field of the largest switching current. Empty if the largest current is at the maximum field, because that is leakage. \\
+  $\varepsilon_\mathrm{r}$ & $C\,d/(\varepsilon_0 A)$ \\
+\end{tab}
+
+\subsection{PUND}
+The pulse method separates the switching current from everything else~\cite{liang,scott}: U is subtracted from P, and D from N, point by point. Only the switched part remains.
+\begin{itemize}
+  \item \textbf{aixACCT:} the polarization columns of the file are used.
+  \item \textbf{Keithley:} the current is integrated, $P=\frac{1}{A}\int I\,\mathrm{d}t$. Each branch then runs from $-P_\mathrm{r}$ to $+P_\mathrm{r}$, so $2P_\mathrm{r}$ is the mean of both sides. This is the same definition as $Q_\mathrm{sw}$ of the Keithley:
+\end{itemize}
+\begin{equation}
+  Q_\mathrm{sw} = \frac{(\mathrm{P}-\mathrm{U})-(\mathrm{N}-\mathrm{D})}{2}.
+\end{equation}
+
+\subsection{Hysteresis from a Keithley}
+The current is integrated, $P=\frac{1}{A}\int I\,\mathrm{d}t$. The loop is centred between its highest and lowest point. If it does not close, a note tells you how much is left at the end. The usual reasons are leakage, or a film that was not poled before the loop.
+
+\subsection{Loops of the FM-DHM test}\label{fmdhmcalc}
+Pr and Ec come from loop A, in the same way as in the test itself. The mean current $\bar I$ is taken as an offset:
+\begin{equation}
+  P(t)=\frac{1}{A}\int_0^{t}\bigl(I-\bar I\,\bigr)\,\mathrm{d}t' + P_0 ,
+\end{equation}
+where $P_0$ puts the loop halfway between its highest and lowest point.
+
+\begin{hint}
+\textbf{This closes every loop, also that of a leaky film.} Leakage changes with the voltage, so a constant cannot remove it, and Pr is then too high. If the charge of the offset is more than 10~\% of the height of the loop, a note says so.
+\end{hint}
+
+The notes also give $2P_{\mathrm{r}}$ from the first, negative halves of the loops B and C. The film is already negative before B, so B does not switch there; before C it is positive, so C does:
+\begin{equation}
+  2P_{\mathrm{r}}=\frac{1}{A}\int_{0}^{T/2}\bigl(I_{\mathrm{B}}-I_{\mathrm{C}}\bigr)\,\mathrm{d}t .
+\end{equation}
+An offset, and leakage that is equal in both loops, cancel. Leakage that depends on the polarization direction remains.
+
+\subsection{Endurance from a Keithley}
+\begin{equation}
+  P_\mathrm{sw}-P_\mathrm{nsw} = \frac{Q_\mathrm{sw}}{A}, \qquad
+  P_\mathrm{r}^{+} = \frac{\mathrm{P}-\mathrm{U}}{2A}, \qquad
+  P_\mathrm{r}^{-} = \frac{\mathrm{N}-\mathrm{D}}{2A}.
+\end{equation}
+
+\subsection{Switching kinetics}
+\begin{equation}
+  \Delta Q = \int \left(I_\text{Read 1}-I_\text{Read 2}\right)\mathrm{d}t, \qquad P_\mathrm{sw} = \frac{\Delta Q}{A}.
+\end{equation}
+The current of the channel held at 0~V is used. If it was cut off because its range was too small, FerroView uses the other channel and says so. All charges are calculated from every saved sample.
+
+\subsection{KAI, NLS and SNNG fits}\label{fits}
+Each curve is first divided by its own last value, $f(t)=P_\mathrm{sw}(t)/P_\mathrm{sw}(t_\text{last})$. The Kolmogorov--Avrami--Ishibashi (KAI) model~\cite{kolmogorov,avrami,ishibashi} has one switching time $t_0$ for the whole film:
+\begin{equation}\label{kai}
+  f(t) = 1-\exp\!\left[-\left(\frac{t}{t_0}\right)^{\!n}\right],
+\end{equation}
+where $n$ is fixed to 2, as is usual for thin films, or fitted. In the nucleation-limited switching (NLS) model~\cite{tagantsev,jo}, many regions switch independently, each with its own $t_0$:
+\begin{equation}\label{nls}
+  f(t) = \int_{-\infty}^{\infty}\left\{1-\exp\!\left[-\left(\frac{t}{t_0}\right)^{\!n}\right]\right\} F(\log t_0)\,\mathrm{d}(\log t_0), \qquad n=2.
+\end{equation}
+The distribution function is a Lorentzian with the centre $\log t_1$ and the half width at half maximum $w$:
+\begin{equation}
+  F(\log t_0) = \frac{1}{\pi}\,\frac{w}{(\log t_0-\log t_1)^2+w^2}.
+\end{equation}
+The integral is calculated in full, without the arctan approximation. The full width at half maximum (FWHM) is read from the rate of change $\mathrm{d}f/\mathrm{d}\log t$ of the fit, as in Ref.~\cite{yang}. For KAI,
+\begin{equation}
+  \frac{\mathrm{d}f}{\mathrm{d}\log t} = n\ln 10\,\left(\frac{t}{t_0}\right)^{\!n}\exp\!\left[-\left(\frac{t}{t_0}\right)^{\!n}\right],
+  \qquad \mathrm{FWHM}=\frac{1.06}{n},
+\end{equation}
+which gives 0.53 for $n=2$. The Lorentzian $F$ itself has the FWHM $2w$; the table shows both. All widths are in decades of time, and $\pm$ is the standard error of the fit. Refs.~\cite{guido,guido2,yang} use these models for Al$_{1-x}$Sc$_x$N, and Ref.~\cite{liang} compares them.
+
+In the simultaneous non-linear nucleation and growth (SNNG) model~\cite{yazawa}, domains already grow while the nucleation rate still changes:
+\begin{equation}
+  \dot N(\tau) = \alpha\,m\,N(\infty)\,\tau^{m-1}\exp(-\alpha\tau^{m}),
+\end{equation}
+\begin{equation}
+  f(t) = 1-\exp\!\left[-2\pi d v^2 N(\infty)\,\alpha m\int_0^t \tau^{m-1}(t-\tau)^2\exp(-\alpha\tau^m)\,\mathrm{d}\tau\right],
+\end{equation}
+with the domain-wall velocity $v$, the film thickness $d$ and the final density of nuclei $N(\infty)$. The table shows the time of the highest nucleation rate and the average impingement time, after which growing domains meet:
+\begin{equation}
+  \tau_\mathrm{peak} = \left(\frac{m-1}{m\alpha}\right)^{\!1/m}, \qquad \bar t_\mathrm{imp} = \frac{1}{2v\sqrt{d\,N(\infty)}}.
+\end{equation}
+For $\tau_\mathrm{peak}\ll\bar t_\mathrm{imp}$ the model becomes KAI with $n=2$. For $\tau_\mathrm{peak}\gg\bar t_\mathrm{imp}$ it becomes KAI with $n=m+2$. In both limits the curve no longer fixes both times, and FerroView says so in the column Note. Yazawa et al.\ set $m=5$ for Al$_{0.7}$Sc$_{0.3}$N and $m=9$ for Al$_{0.94}$B$_{0.06}$N; FerroView starts with $m=5$ and can also fit it.
+
+All fits minimize the sum of the squared differences with the Levenberg--Marquardt method~\cite{marquardt}.
+
+\needspace{8\baselineskip}
+\section{Problems and solutions}\label{help}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{What you see} & \textbf{What to do} \\ \midrule
+  Status \emph{Needs values} & Enter area and thickness, then \ui{Apply to all}. \\
+  $2P_{\mathrm{r}}$ is far too large or too small & Check the pad area and its unit, µm\textsuperscript{2}. \\
+  Note \emph{Area mismatch} & The aixACCT tester used another area than you entered. If yours is right, tick \ui{Correct P for my electrode area}. \\
+  Note \emph{The loop does not close} & Leakage, or the film was not poled before the loop. $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ are only approximate. Try PUND, or a higher frequency. \\
+  Note \emph{P does not cross zero} & Try \ui{Centre loop vertically}. \\
+  \emph{No switching peak is reported} & The largest current is at the maximum field. This is leakage, or the film does not switch completely. \\
+  \emph{The pulse voltages are not in the order + + $-$ $-$} & Change \ui{PUND pulse order}. \\
+  \emph{No measurement was recognised} & Compare the column names with Section~\ref{files}. \\
+  A Keithley file is \emph{neither one loop nor the four pulses} & It is probably a kinetics file. Use the menu \ui{Kinetics}. \\
+  The number of kinetics files does not match & Select all text files of one sweep, and only those. Correct the number if a run is missing. \\
+  Origin is not found & Start Origin once with a right-click and \ui{Run as administrator}, close it and try again. It has to be Origin 2021 or later. \\
+  An Excel file cannot be opened & Close it in Excel first. \\
+  The program looks wrong after changing settings & \ui{Tools $\rightarrow$ Reset all settings\ldots{}} \\
+\end{tab}
+
+\subsection{Report a problem}
+Choose \ui{Help $\rightarrow$ Report a problem}, or write to \href{mailto:shahbazafzal2216@gmail.com}{shahbazafzal2216@gmail.com}. Please name the FerroView version and the steps you took. If you may share it, add a file that shows the problem.
+
+\needspace{8\baselineskip}
+\section{Keyboard shortcuts and tools}\label{keys}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{Keys} & \textbf{Action} \\ \midrule
+  Ctrl+O & Open files \\
+  Ctrl+Shift+O & Open a folder \\
+  Ctrl+S & Export \\
+  Ctrl+Shift+G & Open the visible plot in Origin \\
+  Ctrl+1 to Ctrl+9 & Loop, Compare, All, Transient, Endurance, C--V, DC IV, Kinetics, Fitting \\
+  Ctrl+Shift+A & Axes \\
+  Ctrl+0 & Reset zoom \\
+  Ctrl+Shift+C & Copy the results table \\
+  Ctrl+Shift+P & Copy the plot as a picture \\
+  Ctrl+K & Calculator \\
+  Ctrl+I & File header: everything the tester wrote in the file \\
+  Delete & Remove the selected rows from the list. The files stay on the disk. \\
+  F1 & User guide in the program \\
+\end{tab}
+
+\subsection{Calculator}
+\ui{Tools $\rightarrow$ Calculator\ldots{}} converts pad diameter to area, voltage to field, and capacitance to permittivity. Type any field; the others follow.
+
+\shot{0.42}{calc}{The calculator.}
+
+\subsection{License}
+FerroView is free software under the GNU General Public License, version 3. It comes with no warranty. Check important results independently before you publish them.
+
+FerroView is independent software, not a product of aixACCT Systems or Keithley.
+
+\phantomsection\addcontentsline{toc}{section}{Bibliography}
+\renewcommand{\refname}{Bibliography}
+\begin{thebibliography}{99}
+\bibitem{kolmogorov} A. N. Kolmogorov, On the statistical theory of the crystallization of metals (in Russian), \emph{Izv. Akad. Nauk SSSR, Ser. Mat.} \textbf{3}, 355 (1937).
+\bibitem{avrami} M. Avrami, Kinetics of phase change. I. General theory, \emph{J. Chem. Phys.} \textbf{7}, 1103 (1939). \doi{10.1063/1.1750380}
+\bibitem{ishibashi} Y. Ishibashi, Y. Takagi, Note on ferroelectric domain switching, \emph{J. Phys. Soc. Jpn.} \textbf{31}, 506 (1971). \doi{10.1143/JPSJ.31.506}
+\bibitem{tagantsev} A. K. Tagantsev, I. Stolichnov, N. Setter, J. S. Cross, M. Tsukada, Non-Kolmogorov--Avrami switching kinetics in ferroelectric thin films, \emph{Phys. Rev. B} \textbf{66}, 214109 (2002). \doi{10.1103/PhysRevB.66.214109}
+\bibitem{jo} J. Y. Jo, H. S. Han, J.-G. Yoon, T. K. Song, S.-H. Kim, T. W. Noh, Domain switching kinetics in disordered ferroelectric thin films, \emph{Phys. Rev. Lett.} \textbf{99}, 267602 (2007). \doi{10.1103/PhysRevLett.99.267602}
+\bibitem{yazawa} K. Yazawa, J. Hayden, J.-P. Maria, W. Zhu, S. Trolier-McKinstry, A. Zakutayev, G. L. Brennecka, Anomalously abrupt switching of wurtzite-structured ferroelectrics: simultaneous non-linear nucleation and growth model, \emph{Mater. Horiz.} \textbf{10}, 2936 (2023). \doi{10.1039/D3MH00365E}
+\bibitem{guido} R. Guido, H. Lu, P. D. Lomenzo, T. Mikolajick, A. Gruverman, U. Schroeder, Kinetics of N- to M-polar switching in ferroelectric Al$_{1-x}$Sc$_x$N capacitors, \emph{Adv. Sci.} \textbf{11}, 2308797 (2024). \doi{10.1002/advs.202308797}
+\bibitem{guido2} R. Guido, X. Wang, B. Xu, R. Alcala, T. Mikolajick, U. Schroeder, P. D. Lomenzo, Ferroelectric Al$_{0.85}$Sc$_{0.15}$N and Hf$_{0.5}$Zr$_{0.5}$O$_2$ domain switching dynamics, \emph{ACS Appl. Mater. Interfaces} \textbf{16}, 42415 (2024). \doi{10.1021/acsami.4c05798}
+\bibitem{yang} Y. Yang, T. Zhang, Z. Zheng, J. Guo, H. Han, J. Cui, J. Ma, J. Guo, D. Yi, C.-W. Nan, Thickness-driven transition of switching kinetics in wurtzite ferroelectrics, \emph{Adv. Funct. Mater.} (2025). \doi{10.1002/adfm.202511380}
+\bibitem{liang} Y. Liang, P. Kezer, J. T. Heron, Historical foundation and practical guideline for ferroelectric switching kinetic studies, \href{https://arxiv.org/abs/2604.05328}{arXiv:2604.05328} (2026).
+\bibitem{scott} J. F. Scott, L. Kammerdiner, M. Parris, S. Traynor, V. Ottenbacher, A. Shawabkeh, W. F. Oliver, Switching kinetics of lead zirconate titanate submicron thin-film memories, \emph{J. Appl. Phys.} \textbf{64}, 787 (1988). \doi{10.1063/1.341925}
+\bibitem{marquardt} D. W. Marquardt, An algorithm for least-squares estimation of nonlinear parameters, \emph{J. Soc. Ind. Appl. Math.} \textbf{11}, 431 (1963). \doi{10.1137/0111030}
+\end{thebibliography}
+\end{document}

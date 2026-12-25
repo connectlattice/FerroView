@@ -139,6 +139,9 @@ def load(path, strict=True):
 
     strict=False: also None for PMU data with another waveform, for example switching kinetics."""
     path = Path(path)
+    import fe_fmdhm                               # the custom test FM-DHM has files of its own
+    if custom := fe_fmdhm.load(path):
+        return custom
     found, skipped, other, seen = [], [], False, 0
     for table in _tables(path):
         seen += 1

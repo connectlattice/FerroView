@@ -23,10 +23,13 @@ $version = (Select-String -Path app.py -Pattern '^VERSION = "([^"]+)"').Matches[
 Write-Host "FerroView $version"
 Remove-Item dist -Recurse -Force -ErrorAction SilentlyContinue
 
+$files = Join-Path ([IO.Path]::GetTempPath()) "FerroView test files"
+$test = "--selftest", "`"$files`""
+Invoke-Checked "Make test files" { & $Python tests/made_up.py $files }
 Invoke-Checked "Collect licenses" { & $Python tools/third_party_notices.py }
 Invoke-Checked "Build the program" { & $Python -m PyInstaller --noconfirm --clean FerroView.spec }
-Start-Checked "Test the portable program" "dist\FerroView.exe" @("--selftest")
-Start-Checked "Test the program folder" "dist\FerroView_app\FerroView.exe" @("--selftest")
+Start-Checked "Test the portable program" "dist\FerroView.exe" $test
+Start-Checked "Test the program folder" "dist\FerroView_app\FerroView.exe" $test
 
 New-Item dist\release -ItemType Directory -Force | Out-Null
 Copy-Item dist\FerroView.exe "dist\release\FerroView_${version}_Portable.exe"
@@ -47,9 +50,16 @@ if ($TestInstaller) {
     $before = "$target before"
     Start-Checked "Install in a first folder" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/DIR=`"$before`"")
     if (-not (Test-Path "$before\FerroView.exe")) { throw "The first installation is missing." }
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $icon = "$desktop\FerroView $version.lnk"
+    if (-not (Test-Path $icon)) { throw "The desktop icon with the version is missing." }
+    Copy-Item $icon "$desktop\FerroView.lnk"            # as made by 1.10 and older
+    Copy-Item $icon "$desktop\FerroView 1.0.lnk"
     Start-Checked "Install in another folder" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/DIR=`"$target`"")
     if (Test-Path "$before\FerroView.exe") { throw "Two versions are installed: the first one was not removed." }
-    Start-Checked "Test the installed program" "$target\FerroView.exe" @("--selftest")
+    if (-not (Test-Path $icon)) { throw "The desktop icon with the version is missing after the second installation." }
+    if ((Test-Path "$desktop\FerroView.lnk") -or (Test-Path "$desktop\FerroView 1.0.lnk")) { throw "The desktop icon of an older version is still there." }
+    Start-Checked "Test the installed program" "$target\FerroView.exe" $test
     Start-Checked "Uninstall" "$target\unins000.exe" $quiet
     for ($i = 0; $i -lt 30 -and (Test-Path "$target\FerroView.exe"); $i++) { Start-Sleep 1 }
     if (Test-Path "$target\FerroView.exe") { throw "Uninstalling left the program behind." }

@@ -1,15 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Makes ../FerroView_Manual.pdf from manual.html, with fresh screenshots of the synthetic demo data.
-Needs weasyprint and the font Inter. Run it on Linux:  python manual/make_manual.py"""
+"""Makes ../FerroView_Manual.pdf from manual.tex, with fresh screenshots of the made-up data in tests/made_up.py.
+Needs XeLaTeX (TeX Live). Run it on Linux:  python manual/make_manual.py"""
 from pathlib import Path
 import sys,os,shutil,tempfile; os.environ.update(QT_QPA_PLATFORM='offscreen',QT_SCALE_FACTOR='2'); HERE=Path(__file__).resolve().parent; ROOT=HERE.parent; sys.path.insert(0,str(ROOT)); os.chdir(HERE); os.makedirs('img',exist_ok=True)
 import app as A, fe_split as ks; from pathlib import Path; from PySide6.QtCore import QSettings,QRect,QPoint
 q=A.QApplication([]); q.setStyle('Fusion'); q.setPalette(A.light_palette()); q.setStyleSheet(A.QSS)
-D=Path(tempfile.gettempdir())/'ferroview_manual'; shutil.rmtree(D,ignore_errors=True); shutil.copytree(ROOT/'demo',D/'Data'); D=D/'Data'
-for p in list(D.glob('*')): 
-    if p.is_file(): p.rename(D/p.name.replace('demo_synthetic_',''))
+D=Path(tempfile.gettempdir())/'ferroview_manual'; shutil.rmtree(D,ignore_errors=True); D=D/'Data'; sys.path.insert(0,str(ROOT/'tests')); import made_up; made_up.write_all(D)
 K=D/'kinetics'
-for p in list(K.glob('*')): p.rename(K/p.name.replace('demo_synthetic_',''))
 for n in('warning','information'): setattr(A.QMessageBox,n,lambda *a:print('MSG',a[-1]))
 A.QMessageBox.question=lambda *a:A.QMessageBox.Yes
 def new(w_=1400,h=820):
@@ -42,8 +39,8 @@ c=A.Calculator(w,w.current()); c.show(); shot('calc',c); c.close()
 w.close()
 w=new(); w.add_files([D/n for n in('Keithley_DHM.xlsx','Keithley_PUND.xlsx','Keithley_Endurance.txt')]); print([(e.label,e.table.kind,e.table.conditions,e.error) for e in w.entries])
 w.files.selectRow(1); w.tabs.setCurrentIndex(0); shot('keithley',w); w.files.selectRow(2); plot('keithley_fm',w); w.close()
-w=new(); w.add_files(sorted(K.glob('*.txt'))); w.tabs.setCurrentIndex(6); shot('kinetics',w); print([w.kin_show.itemText(k) for k in range(w.kin_show.count())]); w.kin_show.setCurrentIndex(w.kin_show.findData('wave_V|wave_I')); w.kin_show.activated.emit(w.kin_show.currentIndex()); top('wave',w)
-w.close(); w=new(); w.add_files(sorted(K.glob('*.txt'))); w.entries[0].area=1256.64; w.recalculate(); w.tabs.setCurrentIndex(6); shot('kinetics',w)
+w=new(); w.add_files(sorted(K.glob('*.txt'))); w.tabs.setCurrentIndex(7); shot('kinetics',w); print([w.kin_show.itemText(k) for k in range(w.kin_show.count())]); w.kin_show.setCurrentIndex(w.kin_show.findData('wave_V|wave_I')); w.kin_show.activated.emit(w.kin_show.currentIndex()); top('wave',w)
+w.close(); w=new(); w.add_files(sorted(K.glob('*.txt'))); w.entries[0].area=1256.64; w.recalculate(); w.tabs.setCurrentIndex(7); shot('kinetics',w)
 wave={'name':'HZO','before':250e-6,'pulses':{'Pre-pole':dict(saved=False,V=-4,rise=250e-6,width=250e-6,fall=250e-6,delay=250e-6),'Write':dict(saved=False,V=2.5,rise=1e-7,width=None,fall=1e-7,delay=250e-6),
  'Read 1':dict(saved=True,V=-4,rise=250e-6,width=0,fall=250e-6,delay=250e-6),'Read 2':dict(saved=True,V=-4,rise=250e-6,width=0,fall=250e-6,delay=250e-6)},'first':1e-7,'last':1e-2,'n':11,'spacing':'From the files'}
 import json; print(ks.TIMES); w.settings.setValue('waveforms',json.dumps({'HZO':wave}))
@@ -52,10 +49,20 @@ p=A.ProcessDialog(w,sorted(K.glob('*.txt'))); p.wave.setCurrentIndex(p.wave.find
 for l in p.findChildren(A.QLabel):
     if str(K) in l.text(): l.setText('Folder: <b>C:\\Data\\kinetics</b>')
 p.show(); go(); p.b_fill.click(); shot('process',p); print(p.note.text())
+w.close(); w=new(); w.add_files([D/'Processed_kinetics.xlsx']); w.fit_buttons['NLS'].click(); shot('fitting',w)
+w.close(); w=new(); w.add_files([D/'IV_4200A.xlsx',D/'IV_2636.txt']); w.area.setText('1256.64'); w.thick.setText('60'); w.apply_geometry(True); w.iv_show.setCurrentIndex(w.iv_show.findData('J|logJ')); shot('iv',w)
+w.close(); w=new(); w.add_files([D/'Processed_abrupt.xlsx']); w.fit_buttons['SNNG'].click(); shot('snng',w)
 w.close(); w=new(); w.diam.setText('40'); w.from_diameter('40'); w.thick.setText('10'); shot('area',w,rel(w,w.area.parentWidget()).adjusted(-2,-4,2,0))
 w.add_files([D/n for n in('PUND_A.dat','DHM.dat')]); w.files.selectRow(1); w.tabs.setCurrentIndex(3); top('dhm_time',w)
 
-import weasyprint
-page = weasyprint.HTML('manual.html').render(optimize_images=True)
-page.write_pdf(ROOT/'FerroView_Manual.pdf', optimize_images=True, dpi=200)
-print(len(page.pages), 'pages')
+import datetime, subprocess
+d = datetime.date.today()
+for _ in range(3):                      # contents and references need several runs
+    out = subprocess.run(['xelatex', '-interaction=nonstopmode', '-halt-on-error', '-jobname=FerroView_Manual', rf'\def\ver{{{A.VERSION}}}\def\when{{{d:%B %Y}}}\input{{manual.tex}}'],
+                         capture_output=True, text=True, errors='replace')
+    if out.returncode:
+        sys.exit(out.stdout[-3000:])
+print([x for x in out.stdout.splitlines() if 'Overfull' in x or 'undefined' in x or 'Missing character' in x], out.stdout.split('Output written')[-1][:60])
+shutil.move('FerroView_Manual.pdf', ROOT/'FerroView_Manual.pdf')
+for x in ('aux', 'log', 'out', 'toc'):
+    Path(f'FerroView_Manual.{x}').unlink(missing_ok=True)

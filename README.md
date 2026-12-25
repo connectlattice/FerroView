@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/ferroview_logo.png" width="112" alt="FerroView logo"></p>
 <h1 align="center">FerroView</h1>
 <p align="center"><b>From tester file to finished figure.</b><br>
-Analyze and plot ferroelectric measurements: PUND, hysteresis, endurance, C–V and switching kinetics.</p>
+Analyze and plot ferroelectric measurements: PUND, hysteresis, endurance, C–V, DC I–V and switching kinetics.</p>
 <p align="center"><a href="https://github.com/connectlattice/FerroView/releases">Download</a> · <a href="FerroView_Manual.pdf">User manual (PDF)</a> · <a href="GUIDE.md">User guide</a> · <a href="https://connectlattice.net/">Website</a> · <a href="https://github.com/connectlattice/FerroView/issues">Report a problem</a></p>
 <p align="center"><a href="https://github.com/connectlattice/FerroView/actions/workflows/windows.yml"><img src="https://github.com/connectlattice/FerroView/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows build status"></a></p>
 
@@ -12,11 +12,14 @@ Analyze and plot ferroelectric measurements: PUND, hysteresis, endurance, C–V 
 ## What you can do
 
 - **Open** text exports from aixACCT TF Analyzer testers (`.dat`), and the same tables as CSV, TXT or Excel. Electrode area and film thickness are read from the file header.
-- **Open** hysteresis, PUND and endurance files of a Keithley 4200A directly, as Excel or text
+- **Open** hysteresis, PUND and endurance files of a Keithley 4200A directly, as Excel or text, also those of the custom fatigue test FM-DHM
+- **Open in Origin:** the visible plot as an editable graph in Origin 2021 or later, with its data in a workbook
 - **PUND:** switched P–E and J–E, voltage and current trains, P vs U and N vs D
 - **DHM:** P–E and J–E loops, also as frequency, voltage or fatigue series
 - **Endurance (FM):** remanent polarization, coercive field, imprint, switched and non-switched polarization and more against cycles
+- **DC IV (for example Keithley 2636 and 4200A):** J–E and I–V, linear and log, several files in one plot
 - **C–V:** capacitance, relative permittivity and tan δ against voltage or field
+- **Fits of the switching kinetics:** KAI (n = 2 or free), NLS with a Lorentzian distribution, and SNNG, with FWHM against voltage
 - **Switching kinetics (Keithley 4200A):** splits the Excel files, reads the write widths from the time column, and plots switched charge, polarization and fraction against the write width
 - **Read off** Pr, 2Pr, Ec, peak currents, permittivity and tan δ in a table you can paste into Origin or Excel
 - **Get warned** when the electrode area does not match the tester, leakage dominates, or a loop does not close
@@ -29,7 +32,7 @@ Analyze and plot ferroelectric measurements: PUND, hysteresis, endurance, C–V 
 
 ![Switching kinetics in FerroView](assets/kinetics.png)
 
-All pictures show the synthetic demo data that comes with the program (**Import → Demo data**).
+All pictures show made-up data. The program contains no measurement data.
 
 ## Install
 
@@ -40,7 +43,7 @@ All pictures show the synthetic demo data that comes with the program (**Import 
 You need 64-bit Windows 10 or 11. The program is not signed, so Windows may show a warning: choose **More info**, then **Run anyway**. To check your download, compare this result with `SHA256SUMS.txt`:
 
 ```cmd
-certutil -hashfile FerroView_1.10_Setup.exe SHA256
+certutil -hashfile FerroView_1.11_Setup.exe SHA256
 ```
 
 To update, choose **Help → Check for updates**, then run the new installer. It replaces the old version, so only one stays on the PC. FerroView goes online only when you choose this, and sends no data about you or your measurements. To remove FerroView, use **Settings → Apps** in Windows.

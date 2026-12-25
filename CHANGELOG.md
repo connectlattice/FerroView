@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.11, 25 December 2026
+
+- **Open in Origin:** the visible plot is drawn in Origin as an editable graph, with its data in a workbook. Curves, colors, legend, axis titles, ranges, scales and the second y axis are taken over. Needs Origin 2021 or later on the same computer; Origin starts by itself if it is closed
+- The PDF manual is typeset with LaTeX, with numbered equations and a bibliography
+- **DC IV tab:** voltage and current from files of a Keithley 2636, 4200A and others; everything else in the file is ignored. J–E and I–V, linear and log, several files in one plot, export and Open in Origin
+- **Files of the custom fatigue test FM-DHM** (Keithley 4200A, module `FE_FatigueDHM`): loops A, B, C of every cycle number, `summary.csv`, and the Excel file. Pr and Vc are calculated as in the test; 2Pr from loops C − B is given as well, because leakage largely cancels there
+- **Fitting tab:** opens the Excel files saved after processing the switching kinetics, normalizes every curve to its own last point and fits KAI (n = 2 or free), NLS (Lorentzian) or SNNG (simultaneous non-linear nucleation and growth). Plots: normalized polarization, distribution function, rate of change df/dlog t and FWHM against voltage. The parameters are in the table and in the export
+- **Start screen** with the version, while the program loads
+- The desktop icon and the entry in the Start menu show the version, for example *FerroView 1.11*. The icons of older versions are removed
+- `Origin_data.xlsx`: the sheet Kinetics also has the write voltage
+- The demo files and their menu entry are gone. Made-up curves are shown only in the PDF manual
+
 ## 1.10, 23 December 2026
 
 - **DHM, PUND and endurance files from the Keithley 4200A**, as Excel or text, also several runs in one workbook. The type is found from the data

@@ -376,6 +376,8 @@ def tables(items):
     for name, r in items:
         kin += [("Write width", "s", name, r.width), ("Q Read 1", "nC", name, r.Q1), ("Q Read 2", "nC", name, r.Q2)]
         kin += [(lab, unit, name + (", ΔQ/A" if q == "dP" else ""), r.series[q]) for q, _, lab, unit in QUANTITIES if q in r.series]
+        if r.pulses and r.pulses[0].voltage is not None:                      # for the Fitting tab
+            kin.append(("Write voltage", "V", name, np.full(len(r.width), float(r.pulses[0].voltage))))
     out = [("Kinetics", kin)]
     for n, (name, r) in enumerate(items, 1):
         for view, sheet in (("reads", "Read1"), ("diff", "Read1-Read2"), ("charge", "Charge")):

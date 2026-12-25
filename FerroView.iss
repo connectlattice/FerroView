@@ -39,6 +39,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Files of an older version that the new one no longer has
 Type: filesandordirs; Name: "{app}\_internal"
+; Shortcuts of an older version. Their names hold the version, so they are not simply overwritten
+Type: files; Name: "{autodesktop}\FerroView.lnk"
+Type: files; Name: "{autodesktop}\FerroView ?.*.lnk"
+Type: files; Name: "{autoprograms}\FerroView.lnk"
+Type: files; Name: "{autoprograms}\FerroView ?.*.lnk"
 
 [Files]
 Source: "dist\FerroView_app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -46,8 +51,8 @@ Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\FerroView"; Filename: "{app}\FerroView.exe"
-Name: "{autodesktop}\FerroView"; Filename: "{app}\FerroView.exe"; Tasks: desktopicon
+Name: "{autoprograms}\FerroView {#AppVersion}"; Filename: "{app}\FerroView.exe"
+Name: "{autodesktop}\FerroView {#AppVersion}"; Filename: "{app}\FerroView.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\FerroView.exe"; Description: "{cm:LaunchProgram,FerroView}"; Flags: nowait postinstall skipifsilent

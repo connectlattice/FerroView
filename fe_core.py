@@ -56,25 +56,26 @@ class Measurement:
     path: Path
     index: int
     count: int
-    kind: str              # "PUND", "DHM", "FM" (fatigue / endurance), "CV" or "KIN" (switching kinetics)
+    kind: str              # "PUND", "DHM", "FM" (fatigue / endurance), "CV", "KIN" (switching kinetics), "FIT" (a processed curve) or "IV" (DC I-V)
     sets: list             # PUND: the pulses in file order. DHM: loops 1, 2, 3
     meta: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
     columns: dict = field(default_factory=dict)   # FM and CV: column name (as in the file) -> values, by cycle number
     tag: str = ""                                 # which measurement of the file, e.g. "1-DHM" of a fatigue run, or the sheet
+    sample: str = ""                              # FIT: the name without the voltage. FM: a name better than that of the file
     charge: bool = False                          # Keithley: the P of the sets is charge in µC, not yet divided by the area
 
     @property
     def label(self) -> str:
         if self.kind == "FM":
-            return self.path.stem + (f"_{self.tag}" if self.tag else "")
-        if self.kind == "KIN":
+            return self.sample or self.path.stem + (f"_{self.tag}" if self.tag else "")
+        if self.kind in ("KIN", "FIT"):
             return self.tag
         return self.path.stem + (f"_{self.tag}" if self.tag else f"_T{self.index}" if self.count > 1 else "")
 
     @property
     def needs_thickness(self) -> bool:
-        return not (self.kind == "KIN" or self.kind == "FM" and self.charge)
+        return not (self.kind in ("KIN", "FIT") or self.kind == "FM" and self.charge)
 
     @property
     def conditions(self) -> str:
@@ -82,6 +83,11 @@ class Measurement:
         out = []
         if self.kind == "KIN":
             return f"{len(self.sets)} run" + ("s" if len(self.sets) != 1 else "")
+        if self.kind == "FIT":
+            return f"{len(self.sets[0].t)} widths"
+        if self.kind == "IV":
+            lo, hi = (float(f(self.sets[0][0])) for f in (np.min, np.max))
+            return f"±{hi:g} V" if abs(lo + hi) < 1e-6 else f"{lo:g} to {hi:g} V".replace("-", "−")
         fm = self.kind == "FM"
         if self.kind == "CV":
             for unit, start in (("Hz", "ssfrequency ["), ("V", "max. voltage [")):
@@ -148,6 +154,7 @@ class Options:
     matlab_parameters: bool = False  # PUND Pr/Ec exactly as in the MATLAB script
     kin_window: float | None = None  # kinetics: use only the first part of the reads, s
     kin_full: float | None = None    # kinetics: Psw = ΔQ/A that counts as 100 %, µC/cm²
+    iv_field: float = 1.0          # DC IV: field at which J is listed, MV/cm
     dhm_loop: int = 1              # 1 = I1/P1 as in the MATLAB scripts, 2 or 3
 
 
@@ -829,6 +836,10 @@ def _process_dhm(table, area_um2, thickness_nm, opt):
         if abs(net) > 0.1 * np.ptp(P):
             notes.append(f"The loop does not close: {net:+.4g} µC/cm² is left at its end. This is leakage, or the film was not "
                          "poled before the loop. Pr and Ec are then only approximate.")
+
+    if np.isfinite(q := _num(table.meta.get("Charge C-B [C]"))):
+        notes.append(f"2Pr from loops C − B: {q * 1e6 / (area_um2 * 1e-8):.4g} µC/cm². Only the negative half of C switches, not that of "
+                     "B, so leakage that is equal in both cancels. For a leaky film this is closer to the switched charge than Pr+ − Pr−.")
 
     # The loop visits one field peak first (k1, sign s1) and then the other (k2)
     k1, k2 = sorted((int(np.argmax(E)), int(np.argmin(E))))

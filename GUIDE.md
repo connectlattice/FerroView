@@ -1,6 +1,6 @@
 # FerroView user guide
 
-Desktop program for PUND, dynamic hysteresis (DHM), endurance (FM, fatigue), capacitance (C–V) and switching kinetics. It reads files of aixACCT testers and of the Keithley 4200A.
+Desktop program for PUND, dynamic hysteresis (DHM), endurance (FM, fatigue), capacitance (C–V), DC I–V and switching kinetics. It reads files of aixACCT testers and of the Keithley 4200A.
 
 ## Use
 
@@ -9,13 +9,14 @@ Desktop program for PUND, dynamic hysteresis (DHM), endurance (FM, fatigue), cap
 3. **Look at the tabs:** Loop, Compare (overlay), All, Transient (voltage train, current train, P vs U or N vs D).
    P–E and J–E are two separate plots. Use *Show* to put them in one plot with two axes, or to see only one of them.
 4. **Export…** Only ticked rows are saved.
+5. **Open in Origin** draws the visible plot in Origin.
 
 ## Menus
 
 - **File:** export, remove from the list, exit
-- **Import:** files, a whole folder, recent files, demo data
+- **Import:** files, a whole folder, recent files
 - **Edit:** copy the results table or the plot, legend text, colors
-- **View:** tabs (Ctrl+1 to Ctrl+7), axes, reset zoom
+- **View:** tabs (Ctrl+1 to Ctrl+9), axes, reset zoom
 - **Tools:** calculator (pad area, field, permittivity, pulse frequency), file header of the selected measurement, palettes, reset settings
 - **Help:** user manual (PDF), this guide, calculations, keyboard shortcuts, check for updates, report a problem, licenses, about
 
@@ -36,6 +37,29 @@ Other PMU tests with `VMeasCh1`, `IMeasCh2` and `TimeOutput` work too if the vol
 - **PUND:** U is subtracted from P, and D from N, point by point. 2Pr is the mean of both sides, the same definition as Qsw of the Keithley. If the file contains Qsw, it is shown below the plot for comparison.
 - **Endurance:** Psw − Pnsw is Qsw / area, the mean switching polarization. Pr+ is (P − U) / 2A and Pr− is (N − D) / 2A.
 - If the current was measured with the opposite sign, it is reversed and a note says so.
+
+### Custom test FM-DHM (module `FE_FatigueDHM`)
+
+Open the whole export folder, or drop its files together.
+
+| File | What you get |
+|---|---|
+| `dhm_NNN_Mcyc.csv` | the loops measured at M cycles, with their current: P–E, J–E and transient plots |
+| `summary.csv` | Pr, Ec, Psw, Pnsw and peak current against the cycles, in the tab *Endurance* |
+| Excel file saved by Clarius | the same table, and loop A at every cycle number with 200 points |
+
+- The electrode area is read from `summary.csv` (keep it in the same folder) or from the Settings sheet. You enter the film thickness.
+- **Pr and Ec** come from loop A in the same way as in the test: the mean current is subtracted as an offset, then the current is integrated. *DHM loop* 1, 2 and 3 are the loops A, B and C.
+- **Subtracting an offset does not remove leakage.** It closes every loop, also that of a leaky film, and Pr is then too high. A note gives the size of the offset.
+- **2Pr from loops C − B** is in the notes too. Both start with the same negative half, but only that of C switches the film, so leakage that is equal in both cancels.
+- The Excel file has no current. FerroView takes the slope of the polarization, so sharp peaks are lower than measured.
+- `progress.log` holds no measurement and is skipped.
+
+## DC IV
+
+**Open DC IV files…** in the tab *DC IV* (or Import → DC IV files…, or drop the files). Excel, CSV and text files work, for example from a Keithley 2636 or 4200A. FerroView looks for columns with voltage and current, such as `AnodeV` and `AnodeI`, `Voltage (V)` and `Current (A)` or `SMUA_V` and `SMUA_I`, and ignores everything else. Units such as mV or nA in the column names are used. Files without column names, as from the Keithley 2636, need the voltage in the first column and the current in the second.
+
+Enter area and thickness for J and E. Until then the plot shows I–V. *Show* has |J|–E and |I|–V on a log scale, J–E, I–V, and both together. Several ticked files are drawn in one plot. The table lists the values at the highest and lowest voltage, and |J| at a field that you choose. A note appears if the current stays at one value (compliance) or jumps (switching or breakdown).
 
 ## Switching kinetics (Keithley 4200A)
 
@@ -70,6 +94,19 @@ Everything is in the menu **Kinetics** and at the top of the tab *Kinetics*.
 - **Switched fraction:** 100 % is the longest write, unless you type another value, normally 2Pr of the same capacitor.
 - The current of the channel held at 0 V is used. If it was clipped because its range was too small, FerroView uses the other channel and says so. If both were clipped, the point is open.
 - Curves of the reads are averages of neighbouring samples. The charge is calculated from all samples.
+
+## Fitting: KAI, NLS and SNNG
+
+1. Process the kinetics in the tab *Kinetics* and save them with **Export…** (*Plotted data for Origin, Excel*).
+2. In the tab *Fitting*, click **Open processed files…** and choose the saved `Origin_data.xlsx`. Several files can be opened together, one curve for every voltage.
+3. Every curve is divided by its own last value, and all ticked curves are shown in one plot.
+4. Click **KAI, n = 2**, **KAI, free n**, **NLS** or **SNNG**. The fits appear in the plots and the parameters in the table.
+
+Plots under *Show*: normalized polarization against log t, the distribution function F(log t₀) (only NLS), the nucleation rate (only SNNG), the rate of change df/dlog t with the slopes of the measured points, and FWHM against voltage. The dashed line is KAI with n = 2 (0.53 decades). If the voltage of a curve is missing or wrong, click it in the table.
+
+SNNG describes abrupt switching, where domains grow while the nucleation rate still rises. The table shows τpeak, the time of the highest nucleation rate, and t̄imp, the average time until growing domains meet. If τpeak > t̄imp, the switching is steeper than KAI allows. The field next to the button sets m: 5 as for Al₀.₇Sc₀.₃N in the original paper, another value, or *m fitted*. A note says when the curve does not fix τpeak and t̄imp.
+
+*Not saturated at the last point* in the column Note: the last value counts as 100 %, although the curve is probably still rising. This makes w and the FWHM too small. The note gives w for the case that the film switches further.
 
 ## Endurance (FM)
 
@@ -115,11 +152,23 @@ White and nearly white shades are skipped for automatic colors, because they wou
 
 **Figures:** TIFF, JPG, PNG, PDF, SVG, any number at once, up to 1000 dpi. **PowerPoint** puts all figures in one `Figures.pptx`, P–E and J–E side by side; they are pictures at the chosen resolution, not editable charts. The combined figure starts a new page after 12 measurements.
 
+## Open in Origin
+
+**Open in Origin** (or File → Open in Origin, Ctrl+Shift+G) draws the visible plot in Origin. Origin starts by itself if it is closed; that can take half a minute. In an open Origin, a new workbook and a new graph are added to your project, and nothing else is changed.
+
+- It needs Origin or OriginPro 2021 or later on the same computer. FerroView works without it as well.
+- The graph is a normal Origin graph: every curve, color, text and axis can be changed there. Two plots side by side become two graphs.
+- The plotted numbers are in the workbook. The sheets *All data* hold more, for example every quantity of an endurance test.
+- Curves, colors, open and filled points, legend, axis titles, ranges, scales and the second y axis are taken over. If you zoomed in, Origin shows the same part (not in the tab All).
+- Size, text size and line width are those of the Export window.
+- Shaded parts, such as the waits between pulses, get thin dashed lines at their ends instead. Texts can sit a little differently.
+- If something looks wrong, Help → Details of the last plot in Origin shows what FerroView asked for.
+
 ## Legends
 
 Legends sit inside the plot, in a free place. If there is none, the y range grows to make room above the curves. Parts that all file names share are left out to keep them short. For your own text, right-click a row and choose *Legend text…*.
 
-The files in `demo` are synthetic, not measured data.
+The program contains no measurement data.
 
 ## Calculations
 
@@ -136,3 +185,5 @@ The files in `demo` are synthetic, not measured data.
 **Area matters twice.** The tester already divided by the area typed into the tester to get P. An area entered here changes J only. If the tester's area was wrong, tick *Correct P for my electrode area*. The program shows a note when the two areas differ.
 
 **Two top pads in series** through a floating bottom electrode: enter twice the film thickness.
+
+**KAI, NLS and SNNG fits:** KAI is f(t) = 1 − exp[−(t/t₀)ⁿ]. NLS is f(t) = ∫ {1 − exp[−(t/t₀)²]} F(log t₀) d(log t₀) with the Lorentzian F = (1/π) · w / [(log t₀ − log t₁)² + w²]. SNNG is f(t) = 1 − exp[−2πd v² N(∞) α m ∫ τ^(m−1) (t − τ)² exp(−ατ^m) dτ], τpeak = [(m − 1)/(mα)]^(1/m), t̄imp = 1/(2v √(d N(∞))). The integrals are calculated in full. FWHM is the full width at half maximum of df/dlog t: 0.53 decades for KAI with n = 2. Widths are in decades, ± is the standard error of the fit. Equations: J. Y. Jo et al., Phys. Rev. Lett. 99, 267602 (2007); K. Yazawa et al., Mater. Horiz. 10, 2936 (2023); R. Guido et al., Adv. Sci. 11, 2308797 (2024); Y. Yang et al., Adv. Funct. Mater., 10.1002/adfm.202511380.

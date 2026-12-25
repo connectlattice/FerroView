@@ -15,11 +15,23 @@ from fe_colors import PALETTES, contrast_on_white, curve_colors      # noqa: E40
 from fe_core import (DataError, Options, load_file, process, pulse_train, pulse_vs_time,      # noqa: E402
                      tester_area_um2)
 
-DEMO = ROOT / "demo"
+sys.path.insert(0, str(ROOT / "tests"))
+import made_up      # noqa: E402
+
+_folder = tempfile.TemporaryDirectory()
+DEMO = Path(_folder.name)              # made-up files, see made_up.py
+
+
+def setUpModule():
+    made_up.write_all(DEMO)
+
+
+def tearDownModule():
+    _folder.cleanup()
 
 
 def demo(name):
-    m = load_file(DEMO / f"demo_synthetic_{name}.dat")[0]
+    m = load_file(DEMO / f"{name}.dat")[0]
     return m, process(m, m.file_area_um2, m.file_thickness_nm)
 
 
@@ -27,7 +39,7 @@ class Reading(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.lines = (DEMO / "demo_synthetic_PUND_A.dat").read_text().split("\n")
+        self.lines = (DEMO / "PUND_A.dat").read_text().split("\n")
         self.header = next(i for i, x in enumerate(self.lines) if x.startswith("Time"))
         self.expected = demo("PUND_A")[1].params
 
@@ -86,7 +98,7 @@ class Keithley(unittest.TestCase):
 
     def rows(self, name):
         import fe_split as ks
-        book = ks.KeithleyFile(DEMO / f"demo_synthetic_Keithley_{name}.xlsx")
+        book = ks.KeithleyFile(DEMO / f"Keithley_{name}.xlsx")
         return [[ks._text(c) for c in r] for r in book.rows(book.sheets[0])]
 
     def write(self, name, rows, sep="\t"):
@@ -98,7 +110,7 @@ class Keithley(unittest.TestCase):
         return self.write(name, [head, *([v, -i, 0, i, x] for x, v, i in zip(t, V, I))])
 
     def test_dhm_like_the_matlab_script(self):
-        path = DEMO / "demo_synthetic_Keithley_DHM.xlsx"
+        path = DEMO / "Keithley_DHM.xlsx"
         m = load_file(path)[0]
         r = process(m, 1256.64, 10)
         self.assertEqual((m.kind, m.conditions, m.file_area_um2), ("DHM", "1 kHz, 3 V", 1256.64))
@@ -112,7 +124,7 @@ class Keithley(unittest.TestCase):
         self.assertAlmostEqual(process(m, 2 * 1256.64, 10).params["TwoPr_uC_cm2"], r.params["TwoPr_uC_cm2"] / 2, places=6)
 
     def test_pund_agrees_with_the_keithley(self):
-        m = load_file(DEMO / "demo_synthetic_Keithley_PUND.xlsx")[0]
+        m = load_file(DEMO / "Keithley_PUND.xlsx")[0]
         r = process(m, 1256.64, 10)
         self.assertEqual((m.kind, len(m.sets), m.conditions), ("PUND", 4, "3 V, 250 µs rise"))
         qsw = float(m.meta["Qsw [C]"]) * 1e6 / 1256.64e-8
@@ -122,12 +134,12 @@ class Keithley(unittest.TestCase):
         self.assertAlmostEqual(regions[1][0] - regions[0][1], 1e-4, delta=3e-6)          # the real wait between the pulses
 
     def test_endurance_needs_only_the_area(self):
-        m = load_file(DEMO / "demo_synthetic_Keithley_Endurance.txt")[0]
+        m = load_file(DEMO / "Keithley_Endurance.txt")[0]
         r = process(m, 1256.64, None)
         self.assertEqual((m.kind, m.needs_thickness), ("FM", False))
         np.testing.assert_allclose(r.series["2Pr"], m.columns["Qsw [C]"] * 1e6 / 1256.64e-8)
         np.testing.assert_allclose(r.series["Pr+"] - r.series["Pr-"], r.series["2Pr"], rtol=1e-4)
-        lines = [x.split("\t") for x in (DEMO / "demo_synthetic_Keithley_Endurance.txt").read_text().splitlines()[2:]]
+        lines = [x.split("\t") for x in (DEMO / "Keithley_Endurance.txt").read_text().splitlines()[2:]]
         old = ["Cycles", *(f"{x}_C" for x in lines[0][1:9]), "Psw_export_C", "Qsw_export_C", *(f"Other{k}" for k in range(6)), "ElectrodeArea_um2"]
         m2 = load_file(self.write("old.csv", [old, *(q + [1] * 6 + [1256.64] for q in lines[1:])], ","))[0]
         self.assertEqual((m2.kind, m2.file_area_um2), ("FM", 1256.64))
@@ -140,7 +152,7 @@ class Keithley(unittest.TestCase):
         import fe_split as ks
         for name in ("DHM", "PUND"):
             path = self.dir / f"{name}.xlsx"
-            path.write_bytes((DEMO / f"demo_synthetic_Keithley_{name}.xlsx").read_bytes())
+            path.write_bytes((DEMO / f"Keithley_{name}.xlsx").read_bytes())
             want = process(load_file(path)[0], 1256.64, 10)
             book = ks.KeithleyFile(path)
             self.assertTrue(book.save(book.sheets[0]))
@@ -201,7 +213,7 @@ class Keithley(unittest.TestCase):
 
 
 class Values(unittest.TestCase):
-    """The demo files are made from known parameters."""
+    """The files of made_up.py are made from known parameters."""
     def test_pund(self):
         m, r = demo("PUND_A")
         self.assertEqual(m.kind, "PUND")
@@ -361,11 +373,11 @@ class KineticsData(unittest.TestCase):
             self.assertFalse(any("leakage" in n for n in r.notes))
             self.assertAlmostEqual(r.series["dQ"][0], 4e-3, places=4)
 
-    def test_demo_excel_gives_demo_text(self):
-        from pathlib import Path
+    def test_widths_from_the_clock(self):
         import fe_split as ks
-        book = ks.KeithleyFile(Path(__file__).resolve().parents[1] / "demo" / "kinetics" / "demo_synthetic_HZO.xlsx")
+        book = ks.KeithleyFile(DEMO / "kinetics" / "HZO.xlsx")
         widths = ks.clock_widths([ks.look(*book.table(s)) for s in book.sheets], 1e-7)
+        self.assertEqual(widths, made_up.WIDTHS)
         self.assertEqual(widths, [ks.read_info(book.target(s))[1] for s in book.sheets])
 
 
@@ -499,6 +511,311 @@ class SplitKeithley(unittest.TestCase):
             self.assertEqual((head, data.shape), (["VMeasCh1", "IMeasCh1", "TimeOutput"], (50, 3)))
 
 
+class Origin(unittest.TestCase):
+    """The stand-in in pretend_origin.py plays the part of Origin"""
+    def send(self, *pages, version=10.15):
+        import fe_send
+        import pretend_origin
+        op = pretend_origin.load()
+        if op is None:
+            self.skipTest("originpro is not installed")
+        op.po.Attach()
+        pretend_origin.APP.version = version
+        out = fe_send.send({"name": "Test", "pages": list(pages), "sheets": []}, op)
+        return out, pretend_origin.APP.Pages
+
+    def items(self):
+        return [(name, process(load_file(DEMO / f"Keithley_{name}.xlsx")[0], 1256.64, 10)) for name in ("DHM", "PUND")]
+
+    def test_two_y_axes(self):
+        import fe_origin as fo
+        import fe_plots as pp
+        items = self.items()
+        fig = pp.overlay_figure(items, pp.Style(), "both", [("#112233", "-"), ("#445566", "-")])
+        out, pages = self.send(fo.describe(fig, "Both", "P-E and J-E", ["Both"], [((-2, 2), (-10, 10)), None]))
+        self.assertEqual((out["ok"], out["failed"]), (True, []), out["error"] + out["log"])
+        left, right = pages[-1].Layers
+        self.assertEqual([left.props[k] for k in ("x.from", "x.to", "y.from", "y.to")], [-2, 2, -10, 10])          # the zoom
+        self.assertEqual([left.props["y.showAxes"], right.props["y.showAxes"], right.props["y.showLabels"], right.props["x.showAxes"]], [1, 2, 2, 0])
+        self.assertAlmostEqual(pages[-1].props["width"] / 600 * 25.4, 80, 3)
+        self.assertEqual([int(p.props["color"]) for p in left.DataPlots], [0x1112233, 0x1445566])
+        r = items[1][1]                                                        # PUND: both branches in one curve, with a gap
+        self.assertEqual(len(left.DataPlots[1].x), len(r.E_pos) + 1 + len(r.E_neg))
+        np.testing.assert_allclose(left.DataPlots[1].y[:len(r.P_pos)], r.P_pos, rtol=1e-9)
+        self.assertEqual(right.DataPlots[0].props["d"], 1)                     # J dashed
+        text = {t.name: t.Text for t in (*left.GraphObjects, *right.GraphObjects)}
+        self.assertEqual((text["XB"], text["YL"], text["YR"]), ("E (MV/cm)", "P (µC/cm²)", "J (A/cm²)"))
+        self.assertEqual([w.split(") ", 1)[1] for w in text["Legend"].replace("   ", "\n").split("\n")], ["DHM", "PUND"])
+
+    def test_pulse_trains_and_endurance(self):
+        import fe_origin as fo
+        import fe_plots as pp
+        m = load_file(DEMO / "Keithley_PUND.xlsx")[0]
+        e = process(load_file(DEMO / "Keithley_Endurance.txt")[0], 1256.64, None)
+        out, pages = self.send(fo.describe(pp.transient_figure(m, pp.Style()), "Train", "Transient", ["Train"]),
+                               fo.describe(pp.endurance_figure([("A", e)], pp.Style(), "Psw"), "Endurance", "Psw", ["A"]))
+        self.assertEqual((out["ok"], out["failed"]), (True, []), out["error"] + out["log"])
+        train, fm = pages[-2:]
+        self.assertEqual(len(train.Layers), 3)
+        self.assertEqual([t.Text for t in train.Layers[0].GraphObjects if t.Text.startswith("\\b")], [f"\\b({x})" for x in "PUND"])
+        self.assertEqual(train.Layers[2].GraphObjects("Legend").Text, "\\l(1) P\n\\l(2) U")
+        filled, empty = fm.Layers[0].DataPlots
+        self.assertEqual([p.props["symbol.interior"] for p in (filled, empty)], [1, 2])
+        self.assertEqual(fm.Layers[0].props["x.type"], 2)
+
+    def test_old_or_missing_origin_gives_a_clear_reason(self):
+        import fe_send
+        out, _ = self.send(version=9.6)
+        self.assertIn("older than 2021", out["error"])
+        if sys.platform != "win32":
+            self.assertIn("Windows", fe_send.send({"name": "", "pages": [], "sheets": []})["error"])
+
+
+class FatigueDHM(unittest.TestCase):
+    """Custom test FM-DHM of the 4200A"""
+    folder = DEMO / "fatigue"
+
+    def test_loops_agree_with_the_summary_of_the_test(self):
+        s = process(load_file(self.folder / "summary.csv")[0], 1256.64, 10)
+        files = sorted(self.folder.glob("dhm_*.csv"))
+        self.assertEqual(len(files), len(s.cycles))
+        for i, f in enumerate(files):
+            m, = load_file(f)
+            self.assertEqual((m.kind, len(m.sets), m.file_area_um2, m.meta["Total Cycles"]), ("DHM", 3, 1256.64, f"{s.cycles[i]:g}"))
+            r = process(m, 1256.64, 10)
+            for key, name in (("Pr_pos_uC_cm2", "Pr+"), ("Pr_neg_uC_cm2", "Pr-")):
+                self.assertAlmostEqual(r.params[key], s.series[name][i], delta=0.06)
+            for key, name in (("Ec_pos_MV_cm", "Ec+"), ("Ec_neg_MV_cm", "Ec-")):
+                self.assertAlmostEqual(r.params[key], s.series[name][i], delta=0.011)
+            pr = 20 - 1.5 * i                                                # the made-up film: 2Pr = 2·0.98·pr without leakage
+            q = float(m.meta["Charge C-B [C]"]) * 1e6 / 1256.64e-8
+            self.assertAlmostEqual(q, 1.98 * pr, delta=0.03 * pr)
+            self.assertGreater(r.params["TwoPr_uC_cm2"], q + 1)              # what the leakage adds
+            self.assertIn("mean current", " ".join(r.notes))
+            r2 = process(m, 2 * 1256.64, 10)
+            self.assertAlmostEqual(r2.params["Pr_pos_uC_cm2"], r.params["Pr_pos_uC_cm2"] / 2, 6)
+
+    def test_workbook(self):
+        table, *loops = load_file(self.folder / "FM-DHM.xlsx")
+        s = process(load_file(self.folder / "summary.csv")[0], 1256.64, 10)
+        r = process(table, 1256.64, 10)
+        for k in ("Pr+", "Pr-", "2Pr", "Psw", "Pnsw", "dPsw", "Jpk+"):
+            np.testing.assert_allclose(r.series[k], s.series[k], rtol=1e-4)
+        self.assertEqual([m.conditions for m in loops][:2], ["0 cycles, 10 kHz, 5 V", "1 cycle, 10 kHz, 5 V"])
+        self.assertEqual(len(loops), 5)
+        full = process(load_file(self.folder / "dhm_000_0cyc.csv")[0], 1256.64, 10)
+        few = process(loops[0], 1256.64, 10)
+        self.assertAlmostEqual(few.params["Pr_pos_uC_cm2"], full.params["Pr_pos_uC_cm2"], delta=0.3)
+        self.assertAlmostEqual(few.J_pos.max(), full.J_pos.max(), delta=0.2 * full.J_pos.max())      # current from the slope
+
+    def test_file_alone_and_damaged(self):
+        text = (self.folder / "dhm_001_1cyc.csv").read_text()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "dhm_001_1cyc.csv"                                 # no summary.csv beside it
+            p.write_text(text)
+            m, = load_file(p)
+            self.assertIsNone(m.file_area_um2)
+            self.assertEqual(m.conditions, "1 cycle, 10 kHz, 5 V")
+            lines = text.splitlines()
+            lines[500] = lines[500].rsplit(",", 1)[0] + ","
+            p.write_text("\n".join(lines))
+            self.assertRaisesRegex(DataError, "Values are missing in loop A", load_file, p)
+            p.write_text("\n".join([lines[0], *(x for x in text.splitlines()[1:] if x[0] != "A")]))
+            self.assertRaisesRegex(DataError, "Loop A is missing", load_file, p)
+
+
+class DirectCurrent(unittest.TestCase):
+    def test_instruments(self):
+        import fe_iv as iv
+        a, = iv.load(DEMO / "IV_4200A.xlsx")
+        b, = iv.load(DEMO / "IV_2636.txt")
+        self.assertEqual((a.label, b.label, a.kind), ("IV_4200A", "IV_2636", "IV"))
+        V, I = a.sets[0]
+        self.assertEqual((len(V), V.max(), V.min()), (401, 20, -20))
+        self.assertGreater(I[np.argmax(V)], 0)                               # the anode, not the cathode
+        self.assertEqual((len(b.sets[0][0]), b.sets[0][0][0], b.sets[0][0][-1]), (97, 0, 24))      # the first line has a remark
+        r = iv.process(a, 1256.64, 60)
+        np.testing.assert_allclose(r.E, V / 60e-7 / 1e6, rtol=1e-12)         # V/cm → MV/cm
+        np.testing.assert_allclose(r.J, I / 1256.64e-8, rtol=1e-12)
+        self.assertAlmostEqual(r.params["E_max"], 10 / 3, 6)
+        k = np.argmin(np.abs(r.E - 1))
+        self.assertAlmostEqual(np.log10(r.params["J_at_pos"]), np.log10(r.J[k]), 1)
+        free = iv.process(a)                                                 # I–V needs no area and thickness
+        self.assertIsNone(iv.series(free, "J"))
+        self.assertEqual(len(iv.series(free, "I")[0]), 401)
+
+    def test_many_layouts(self):
+        import fe_iv as iv
+        V = np.linspace(-5, 5, 21)
+        I = V * 1e-9
+        rows = lambda *f: "".join(",".join(str(g(k, v, i)) for g in f) + "\n" for k, (v, i) in enumerate(zip(V, I)))
+        v, i, k = (lambda k, v, i: v), (lambda k, v, i: i), (lambda k, v, i: k)
+        files = {"plain": "Voltage,Current\n" + rows(v, i), "units": "Index,V (mV),I [nA]\n" + rows(k, lambda k, v, i: v * 1e3, lambda k, v, i: i * 1e9),
+                 "row": "Voltage,Current\nV,A\n" + rows(v, i), "buffer": "smua.nvbuffer1.sourcevalues,smua.nvbuffer1.readings\n" + rows(v, i),
+                 "time": "Run,1\n\nReading Number,SMU-1 Voltage (V),SMU-1 Current (A),SMU-1 Time (s)\n" + rows(k, v, i, lambda k, v, i: k * .1),
+                 "density": "# start: -5 V\nV_meas,J (A/cm2),I_meas\n" + rows(v, lambda k, v, i: 7, i), "smu": "SMUA_I,SMUA_V\n" + rows(i, v)}
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in files.items():
+                p = Path(d) / f"{name}.csv"
+                p.write_text(text, encoding="utf-8")
+                m, = iv.load(p)
+                np.testing.assert_allclose(m.sets[0][0], V, atol=1e-12, err_msg=name)
+                np.testing.assert_allclose(m.sets[0][1], I, atol=1e-20, err_msg=name)
+            # voltage from Ch1, current from Ch2 with the opposite sign, as in Keithley4200_Universal.m; Ch1 has an offset
+            p.write_text("VMeasCh1,IMeasCh1,VMeasCh2,IMeasCh2,TimeOutput\n" + rows(v, lambda k, v, i: i + 3e-9, lambda k, v, i: 0.001 * (k % 2),
+                                                                                  lambda k, v, i: -i, lambda k, v, i: k * .1), encoding="utf-8")
+            m, = iv.load(p)
+            np.testing.assert_allclose(m.sets[0], (V, I), atol=1e-20)
+            p.write_text("V,I,V,I\n" + rows(v, i, lambda k, v, i: 2 * v, lambda k, v, i: 3 * i), encoding="utf-8")
+            self.assertEqual([round(float(m.sets[0][0].max())) for m in iv.load(p)], [5, 10])
+            p.write_text(rows(v, i), encoding="utf-8")                       # no names: only if the user says that it is I–V
+            self.assertEqual(len(iv.load(p)), 1)
+            p.write_text(rows(k, v, i), encoding="utf-8")                    # three columns without names: not clear
+            self.assertIsNone(iv.load(p))
+            p.write_text(rows(v, lambda k, v, i: 50 + v), encoding="utf-8")
+            self.assertIsNone(iv.load(p))
+
+    def test_other_measurements_are_left_alone(self):
+        import fe_iv as iv
+        for p in made_up.files(DEMO):
+            if not p.name.startswith("IV_"):
+                self.assertIsNone(iv.load(p), p.name)
+
+    def test_notes(self):
+        import fe_iv as iv
+        from fe_core import Measurement
+        V = np.linspace(0, 10, 101)
+        def notes(I):
+            return " ".join(iv.process(Measurement(Path("a"), 1, 1, "IV", [(V, I)])).notes)
+        self.assertIn("compliance", notes(np.minimum(1e-12 * np.exp(V * 2.5), 1e-4)))
+        self.assertIn("breakdown", notes(np.where(V < 7, 1e-10 * (1 + V), 1e-3 * V)))
+        step = np.exp(V)                                                     # 1 V steps, a jump of 48 times, back on another path
+        self.assertIn("breakdown", notes(1e-9 * np.where(V < 6, step, 48 * step)))
+        broken = notes(np.where(V < 7, 1e-10 * np.exp(V), 1e-2))
+        self.assertIn("looks like a breakdown", broken)
+        self.assertIn("compliance", broken)
+        switching = notes(1e-12 * np.exp(V) * np.where(V < 6, 1, 10))        # a step of a switching film: no warning
+        self.assertNotIn("breakdown", switching)
+        clean = notes(1e-12 * np.exp(V))
+        self.assertNotIn("compliance", clean)
+        self.assertNotIn("breakdown", clean)
+
+
+class Fitting(unittest.TestCase):
+    T = np.logspace(-8, 1, 91)
+
+    def test_models_give_the_numbers_of_the_literature(self):
+        import fe_fit as ff
+        kai = ff.Fit("KAI2", {"z": -4, "n": 2.0}, {}, 1)
+        self.assertAlmostEqual(ff.width(kai), 0.53, 2)                 # Yang et al., section S6
+        self.assertAlmostEqual(ff.width(kai), ff.FWHM_KAI2, 4)
+        x = np.linspace(-7, -1, 61)
+        for w in (0.03, 0.0999, 0.1001, 0.6):
+            f = ff.Fit("NLS", {"z": -4, "n": 2.0, "w": w}, {}, 1)
+            slope = (ff.model(f, 10 ** (x + 1e-4)) - ff.model(f, 10 ** (x - 1e-4))) / 2e-4
+            np.testing.assert_allclose(ff.rate(f, 10 ** x), slope, atol=1e-5)
+            self.assertGreater(ff.width(f), 0.53)
+        wide = ff.Fit("NLS", {"z": -4, "n": 2.0, "w": 0.8}, {}, 1)     # far from t1 close to the arctan form (Guido et al., S4)
+        self.assertAlmostEqual(float(ff.model(wide, np.array([1e-1]))[0]), np.arctan(3 / 0.8) / np.pi + 0.5, 1)
+
+    def test_parameters_are_found_again(self):
+        import fe_fit as ff
+        x = np.log10(self.T)
+        for name, y, want in (("KAI2", ff.kai(x, -4.3, 2), {"z": -4.3}), ("KAIn", ff.kai(x, -4.3, 0.8), {"z": -4.3, "n": 0.8}),
+                              ("KAIn", ff.kai(x, -3.1, 4.5), {"z": -3.1, "n": 4.5}), ("NLS", ff.nls(x, -5.2, 0.35), {"z": -5.2, "w": 0.35}),
+                              ("NLS", ff.nls(x, -2.2, 0.06), {"z": -2.2, "w": 0.06})):
+            f = ff.fit(self.T, y, name)
+            for k, v in want.items():
+                self.assertAlmostEqual(f.p[k], v, 4)
+            self.assertGreater(f.r2, 0.99999)
+
+    def test_snng_follows_the_published_equation(self):
+        import fe_fit as ff
+        x = np.linspace(-7, -3, 41)
+        for m, a, imp in ((1.5, -5, -5), (3, -6, -5), (5, -4.6, -5), (9, -4, -5)):
+            alpha, K = 10 ** (-a * m), np.pi / 2 / 10 ** (2 * imp)           # Yazawa et al., equations 4 and 14: K = 2π d v² N
+            for lt in x[::4]:
+                t = 10 ** lt
+                tau = (np.arange(40000) + 0.5) / 40000 * t
+                rate = alpha * m * tau ** (m - 1) * np.exp(-alpha * tau ** m)
+                want = -np.expm1(-min(K * np.sum(rate * (t - tau) ** 2) * t / 40000, 700))
+                self.assertAlmostEqual(float(ff.snng(lt, a, imp, m)), want, 4)
+        early = ff.snng(x, -8, -4.5, 5)                                      # nucleation first: KAI with n = 2
+        np.testing.assert_allclose(early, ff.kai(x, -4.5 + np.log10(np.sqrt(2 / np.pi)), 2), atol=2e-3)
+        late = ff.Fit("SNNG", {"z": -4.9, "m": 5, "a": -3, "imp": -5}, {}, 1)
+        self.assertAlmostEqual(1.0624 / ff.width(late), 7, 1)                # nucleation rate still rising: KAI with n = m + 2
+
+    def test_snng_parameters(self):
+        import fe_fit as ff
+        import made_up
+        curves = [ff.prepare(m) for m in ff.load(DEMO / "Processed_abrupt.xlsx")]
+        for c, (_, a, imp) in zip(curves, made_up.ABRUPT):
+            for name in ("SNNG:5", "SNNG"):
+                f = c.fit(name)
+                self.assertAlmostEqual(f.p["peak"], a + np.log10(4 / 5) / 5, delta=0.05)
+                self.assertAlmostEqual(f.p["imp"], imp, delta=0.05)
+                self.assertTrue(f.sure)
+            self.assertEqual(c.fit("SNNG:5").p["m"], 5)
+        widths = [c.fit("SNNG:5").fwhm for c in curves]
+        self.assertTrue(widths[0] > widths[1] > widths[2])
+        self.assertGreater(curves[2].fit("SNNG:5").r2, curves[2].fit("KAI2").r2)
+        slow = ff.fit(self.T, ff.kai(np.log10(self.T), -4, 2), "SNNG:5")     # KAI data: the nucleation times are unknown, and it is said
+        self.assertFalse(slow.sure)
+        self.assertIn("n = 2", slow.note)
+        names = {c[0] for c in dict(ff.tables([(c.sample, c) for c in curves], "SNNG:5"))["Parameters"]}
+        self.assertTrue({"Write voltage", "m", "t peak", "t impingement", "FWHM of df/dlog t", "R²"} <= names)
+
+    def test_curve_that_is_not_saturated_gets_a_note(self):
+        import fe_fit as ff
+        t = np.logspace(-7, -2, 40)
+        y = ff.nls(np.log10(t), -3, 0.6)
+        f = ff.fit(t, y / y[-1], "NLS")
+        self.assertLess(f.p["w"], 0.5)
+        self.assertIn("about 0.6 ", f.note)
+
+    def test_processed_file_is_read_back(self):
+        import fe_export as fx
+        import fe_fit as ff
+        import fe_kinetics as fk
+        table = fk.group([fk.load_pulse(p) for p in sorted((DEMO / "kinetics").glob("*.txt"))])[0]
+        for area, what in ((None, "ΔQ"), (1256.64, "Psw")):
+            r = fk.process(table, area)
+            sheet = fk.tables([("HZO 2.5 V", r)])
+            with tempfile.TemporaryDirectory() as d:
+                fx.save_origin_xlsx(sheet, Path(d) / "a.xlsx")
+                fx.save_origin_txt(sheet[0][1], Path(d) / "a.txt")
+                old = [c for c in sheet[0][1] if c[0] != "Write voltage"]       # as saved by version 1.10
+                (Path(d) / "10 nm" / "Results").mkdir(parents=True)
+                fx.save_origin_xlsx([("Kinetics", [(n, u, c.replace("HZO ", ""), v) for n, u, c, v in old])], Path(d) / "10 nm" / "Results" / "b.xlsx")
+                for name, label in (("a.xlsx", "HZO 2.5 V"), ("a.txt", "HZO 2.5 V"), ("10 nm/Results/b.xlsx", "10 nm 2.5 V")):
+                    m, = ff.load(Path(d) / name)
+                    c = ff.prepare(m)
+                    self.assertEqual((m.label, c.voltage, m.sets[0].what), (label, 2.5, what))
+                    np.testing.assert_allclose(c.y, r.series["dQ"] / r.series["dQ"][-1], rtol=1e-6)
+                    self.assertEqual(c.y[-1], 1)
+        for name in ("PUND_A.dat", "Keithley_PUND.xlsx", "Keithley_Endurance.txt"):
+            self.assertIsNone(ff.load(DEMO / name))
+
+    def test_made_up_curves(self):
+        import fe_fit as ff
+        import made_up
+        curves = [ff.prepare(m) for m in ff.load(DEMO / "Processed_kinetics.xlsx")]
+        self.assertEqual([c.voltage for c in curves], [v for v, *_ in made_up.FITS])
+        fits = [c.fit("NLS") for c in curves]
+        for f, (_, z, w) in zip(fits, made_up.FITS):
+            self.assertAlmostEqual(f.p["z"], z, delta=0.08)
+            self.assertAlmostEqual(f.p["w"], w, delta=0.08)            # a little too small: normalized to the last point
+        self.assertTrue(all(c.fit("KAI2").r2 < c.fit("NLS").r2 for c in curves))
+        import fe_plots as pp                                          # measured: symbols, fitted: solid lines, also with many curves
+        many = [(str(i), curves[i % 4]) for i in range(12)]
+        ax = pp.fit_figure(many, pp.Style(), "fit", "NLS").axes[0]
+        kinds = [(line.get_marker(), line.get_linestyle()) for line in ax.get_lines()]
+        self.assertEqual((kinds.count(("o", "None")), kinds.count(("None", "-"))), (12, 12))
+        sheets = dict(ff.tables([(c.sample, c) for c in curves], "NLS"))
+        self.assertEqual(list(sheets), ["Normalized", "Fit", "Parameters"])
+        np.testing.assert_allclose(next(c[3] for c in sheets["Parameters"] if c[0] == "w"), [f.p["w"] for f in fits])
+
+
 class Program(unittest.TestCase):
     def test_newest_release(self):
         import app
@@ -514,7 +831,7 @@ class Program(unittest.TestCase):
 
     def test_open_draw_and_export(self):
         import app
-        app.self_test()
+        app.self_test(DEMO)
 
 
 if __name__ == "__main__":

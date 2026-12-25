@@ -1,0 +1,273 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
+"""DC I-V sweeps, for example from a Keithley 2636 or 4200A. Only voltage and current are used; everything else in the file is ignored.
+
+Files of our Keithley 2636 have no header. Their first line ends with "IV data: Voltage(V), Current(A).Testing time: ...".
+Otherwise the columns are found by their names: AnodeV and AnodeI, Voltage (V) and Current (A), SMUA_V and SMUA_I, sourcevalues and readings ...
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+import fe_split as ks
+from fe_core import DataError, Measurement, _num, _read_text, _split
+
+# key, menu, axis title, unit, x, |y| on a log scale
+VIEWS = (("logJ", "|J|–E, log scale", "|J|", "A/cm²", "E", True), ("J", "J–E", "J", "A/cm²", "E", False),
+         ("logI", "|I|–V, log scale", "|I|", "A", "V", True), ("I", "I–V", "I", "A", "V", False))
+_VOLT = {"mv": 1e-3, "v": 1.0, "kv": 1e3, "volt": 1.0, "volts": 1.0, "": 1.0}
+_AMP = {"a": 1.0, "ma": 1e-3, "ua": 1e-6, "µa": 1e-6, "μa": 1e-6, "na": 1e-9, "pa": 1e-12, "fa": 1e-15, "amp": 1.0, "amps": 1.0, "ampere": 1.0, "": 1.0}
+_SEC = {"s": 1.0, "sec": 1.0, "seconds": 1.0, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "ns": 1e-9, "min": 60.0, "": 1.0}
+_PLACE = r"(?:anode|cathode|gate|drain|source|bulk|substrate|top|bottom|te|be|smu(?:[ab]|\d+)?|ch(?:[ab]|\d+)|[abcdgs]|channel[ab12])"
+_FORCE = r"(?:meas(?:ured?|urement)?|prog(?:rammed)?|force[ds]?|set|src|source[ds]?|bias|appl(?:ied)?|sweep|sense[d]?|reading|value|level)*"
+_V = re.compile(rf"(?:{_PLACE}?{_FORCE}(?:v|voltages?|volts?|bias){_FORCE}{_PLACE}?|(?:.*nvbuffer\d)?sourcevalues?|{_PLACE}?bias)")
+_I = re.compile(rf"(?:{_PLACE}?{_FORCE}(?:i|currents?|amps?|leakage(?:current)?){_FORCE}{_PLACE}?|(?:.*nvbuffer\d)?readings?|absi|leakage(?:current)?)")
+_T = re.compile(r"(?:.*nvbuffer\d)?(?:time(?:output|stamps?)?|timestamps?|t|elapsedtime|relativetime|smu[ab]?time|time[ab12]?)")
+# columns of other measurements: then it is not a plain I-V table
+_OTHER = re.compile(r"polari[sz]ation|cycle|iteration|capacit|^c[ps]?$|frequen|tan|loss|^p[1-4+-]?$|charge|hysteresis|^[und]$")
+
+
+@dataclass
+class IV:
+    """One sweep. J and E are None without area and thickness"""
+    V: np.ndarray                 # V
+    I: np.ndarray                 # A
+    E: np.ndarray | None          # MV/cm
+    J: np.ndarray | None          # A/cm²
+    params: dict
+    notes: list
+
+
+def _split_name(cell):
+    """("anodev", "") of "AnodeV", ("current", "na") of "Current (nA)", ("voltage", "v") of "Voltage_V" """
+    text = str(cell).strip().strip('"').strip()
+    m = re.fullmatch(r"(.*?)\s*[(\[]\s*([^()\[\]]*)\s*[)\]]\s*", text)
+    if m and m[1] and (m[2].lower() in {**_VOLT, **_AMP, **_SEC} or not m[2].isdigit()):
+        text, unit = m[1], m[2].lower()
+    elif m := re.fullmatch(r"(.*(?:voltage|current|time|[vVItT]))[ _/,]+(m?V|kV|[munpfµμ]?A|m?s|us|µs)", text, re.I):
+        text, unit = m[1], m[2].lower()
+    else:
+        unit = ""
+    return re.sub(r"[^a-z0-9]", "", text.lower()), unit
+
+
+def _role(cell):
+    """("V", factor, place) or ("I", ...), ("t", ...), ("other", ...), None"""
+    raw = re.fullmatch(r"\s*(.*?)\s*\(\s*(\d+)\s*\)\s*", str(cell))      # AnodeI(2): the second run in the same sheet
+    name, unit = _split_name(raw[1] if raw else cell)
+    if not name or len(name) > 40:
+        return None
+    run = raw[2] if raw else ""
+    if "density" in name or _OTHER.search(name):
+        return ("other", 1, "", run) if _OTHER.search(name) else None
+    for kind, pattern, units in (("t", _T, _SEC), ("V", _V, _VOLT), ("I", _I, _AMP)):
+        if pattern.fullmatch(name) and unit in units:
+            place = re.sub(_FORCE + r"(?:voltages?|volts?|v|currents?|amps?|leakagecurrent|leakage|i|bias|sourcevalues?|readings?)" + _FORCE + "$", "", name)
+            return kind, units[unit], place, run
+    return None
+
+
+def _tables(path):
+    """(sheet name, rows) one after the other"""
+    if path.suffix.lower() in ks.EXCEL:
+        try:
+            book = ks.KeithleyFile(path)
+        except DataError:
+            if path.suffix.lower() != ".xls":                           # a text file with the ending .xls is usual
+                raise
+        else:
+            for name in book.sheets:
+                yield name, book.rows(name)
+            return
+    yield "", [[c.strip().strip('"').strip() for c in _split(line)] for line in _read_text(path).splitlines() if line.strip()]
+
+
+def _numbers(rows):
+    wide = max((len(r) for r in rows), default=0)
+    M = np.full((len(rows), wide), np.nan)
+    for i, r in enumerate(rows):
+        M[i, :len(r)] = [_num(c) for c in r]
+    M[np.abs(M) > 1e30] = np.nan                                        # overflow of the instrument
+    return M
+
+
+def _pairs(roles):
+    """[(voltage column, current column, label), ...] of the candidates in one header"""
+    volts = [(i, r) for i, r in enumerate(roles) if r and r[0] == "V"]
+    amps = [(i, r) for i, r in enumerate(roles) if r and r[0] == "I"]
+    return volts, amps
+
+
+def _sweeps(sheet, rows, strict):
+    """[(V, I, label), ...] of one table"""
+    out, h = [], None
+    for k, r in enumerate(rows[:400]):
+        roles = [_role(c) for c in r]
+        kinds = {x[0] for x in roles if x}
+        if {"V", "I"} <= kinds and np.isfinite([_num(c) for c in r]).sum() == 0:
+            h = k
+            break
+    if h is None:
+        # a remark such as "IV data: Voltage(V), Current(A)" names the first two columns
+        remark = next((str(c) for r in rows[:30] for c in r if re.search(r"voltage.*current|current.*voltage", str(c), re.I)), "")
+        if strict and not remark and max((np.isfinite([_num(c) for c in r]).sum() for r in rows), default=0) != 2:
+            return []
+        numeric = [r for r in rows if np.isfinite([_num(c) for c in r]).sum() >= 2]            # no header: the first two columns
+        M = _numbers(numeric)
+        if len(M) < 5 or M.shape[1] < 2:
+            return []
+        c = np.flatnonzero(np.isfinite(M).mean(axis=0) > 0.9)[:2]
+        if len(c) < 2:
+            return []
+        if re.search(r"current.*voltage", remark, re.I) and not re.search(r"voltage.*current", remark, re.I):
+            c = c[::-1]
+        V, I = M[:, c[0]], M[:, c[1]]
+        ok = np.isfinite(V) & np.isfinite(I)
+        V, I = V[ok], I[ok]
+        if strict and not remark and not (np.abs(I).max() < 2 and np.ptp(V) > 0 and np.abs(I).max() < 0.1 * np.abs(V).max()):
+            return []                                                   # two columns of something else
+        return [(V, I, "")] if len(V) >= 5 and np.ptp(V) else []
+    if strict and "other" in kinds:
+        return []
+    data = []
+    for r in rows[h + 1:]:
+        if np.isfinite([_num(c) for c in r]).sum() >= 2:
+            data.append(r)
+        elif data and any(str(c or "").strip() for c in r) and len([c for c in r if str(c or "").strip()]) >= 2 and _role(r[0]):
+            break                                                       # the next table begins
+    if len(data) < 5:
+        return []
+    M = _numbers(data)
+    if M.shape[1] < len(roles):
+        M = np.pad(M, ((0, 0), (0, len(roles) - M.shape[1])), constant_values=np.nan)
+    if strict and "t" in kinds:                                         # a pulse or loop measurement, not DC
+        i, r = next((i, r) for i, r in enumerate(roles) if r and r[0] == "t")
+        t = M[np.isfinite(M[:, i]), i] * r[1]
+        if t.size > 5 and np.median(np.abs(np.diff(t))) < 1e-3:
+            return []
+    volts, amps = _pairs(roles)
+
+    def span(i):
+        v = M[:, i]
+        v = v[np.isfinite(v)]
+        return np.ptp(v) if v.size else 0
+    groups = {}
+    for i, r in volts:                                                  # by run, or by repeated column name
+        n = sum(x[2] == r[2] and x[3] == r[3] and str(rows[h][j]) == str(rows[h][i]) for j, x in volts if j < i)
+        groups.setdefault((r[3], n), []).append((i, r))
+    for (run, n), vs in groups.items():
+        i, r = max(vs, key=lambda v: (span(v[0]) * v[1][1], -v[0]))     # the terminal that is swept
+        same = [(j, a) for j, a in amps if a[3] == run]
+        if n:
+            same = [(j, a) for j, a in same if j > i] or same
+        mine = [(j, a) for j, a in same if a[2] == r[2]] or same or amps
+        after = [x for x in mine if x[0] > i]
+        j, a = (after or mine)[0] if n or len(groups) > 1 else mine[0]
+        if (drive := re.search(r"ch([12])", _split_name(rows[h][i])[0])) and "meas" in _split_name(rows[h][i])[0]:
+            # pulse units of the 4200A: one channel applies the voltage, the other one, held at 0 V, measures the current
+            other = f"ch{3 - int(drive[1])}"
+            j, a = next(((k, x) for k, x in same if other in _split_name(rows[h][k])[0]), (j, a))
+        V, I = M[:, i] * r[1], M[:, j] * a[1]
+        if a[2] != r[2] and np.nansum(I * V) < 0:                       # measured at the other contact: the same current with the opposite sign
+            I = -I
+        ok = np.isfinite(V) & np.isfinite(I)
+        if ok.sum() >= 5 and np.ptp(V[ok]):
+            out.append((V[ok], I[ok], run or (str(n + 1) if len(groups) > 1 else "")))
+    return out
+
+
+def load(path, strict=True):
+    """One Measurement (kind "IV") for every sweep, or None. strict: only if the column names leave no doubt"""
+    path, found = Path(path), []
+    for k, (sheet, rows) in enumerate(_tables(path)):
+        if sheet.lower() in ("settings", "calc"):
+            continue
+        for V, I, run in _sweeps(sheet, rows, strict):
+            m = Measurement(path, 1, 1, "IV", [(V, I)], {**({"Sheet": sheet} if sheet else {}), "Points": str(len(V))})
+            m.tag = "_".join(x for x in (sheet, run) if x)
+            found.append(m)
+        if not found and strict and k >= 1:                             # a workbook with something else
+            break
+    for m in found:
+        m.count = len(found)
+        if len(found) == 1:
+            m.tag = ""
+    return found or None
+
+
+def process(table, area_um2=None, thickness_nm=None, at=1.0) -> IV:
+    """at: field (MV/cm) at which J is read for the table"""
+    V, I = table.sets[0]
+    E = V / thickness_nm * 10 if thickness_nm else None                 # 1 V/nm = 10 MV/cm
+    J = I / (area_um2 * 1e-8) if area_um2 else None
+    notes, turns = [], np.sign(np.diff(V))
+    turns = turns[turns != 0]
+    n = 1 + int(np.sum(turns[1:] != turns[:-1])) if turns.size else 1
+    notes.append(f"{V.min():g} V to {V.max():g} V, {len(V)} points, ".replace("-", "−") + ("one direction." if n == 1 else f"the direction changes {'once' if n == 2 else f'{n - 1} times'}."))
+    if E is None or J is None:
+        notes.append("Enter " + " and ".join(n for n, v in (("electrode area", J), ("thickness", E)) if v is None) + " for J and E. Until then the plot shows I–V.")
+    size = np.abs(I)
+    top = size.max()
+    flat = size > 0.995 * top
+    limited = bool(top and np.sum(flat) >= max(4, 0.02 * len(I)) and np.std(size[flat]) < 0.002 * top)
+    # A jump: more than 30 times from one point to the next, and far more than the usual step. Switching of a film that is swept
+    # in small steps stays below that
+    floor = max(np.percentile(size, 10), top * 1e-12, 1e-30)
+    rise = np.diff(np.log10(np.maximum(size, floor)))
+    k = int(rise.argmax())
+    usual = np.median(np.abs(rise[size[1:] > 100 * floor])) if np.any(size[1:] > 100 * floor) else 0
+    if len(I) > 10 and rise[k] > max(1.5, 4 * usual) and size[k + 1] > 1e3 * floor:
+        notes.append(f"The current rises {float(f'{10 ** rise[k]:.2g}'):g} times from {V[k]:g} V to {V[k + 1]:g} V"
+                     + (" and then stays at the limit. This looks like a breakdown." if limited and size[k + 1] > 0.9 * top else ". This can be a breakdown or resistive switching."))
+    if limited:
+        notes.append(f"The current stays at {top:.3g} A at {np.sum(flat)} points: probably the compliance limit, not the film.")
+
+    def read(x, y, where):
+        """|y| where x passes this value for the first time"""
+        k = np.flatnonzero((x[:-1] - where) * (x[1:] - where) <= 0)
+        if not k.size:
+            return np.nan
+        k = k[0]
+        a, b = np.abs(y[k]), np.abs(y[k + 1])
+        f = 0 if x[k + 1] == x[k] else (where - x[k]) / (x[k + 1] - x[k])
+        return float(10 ** (np.log10(a) * (1 - f) + np.log10(b) * f)) if a > 0 and b > 0 else float(a * (1 - f) + b * f)
+    hi, lo = int(V.argmax()), int(V.argmin())
+    p = {"V_max": float(V[hi]), "I_max": float(I[hi]), "V_min": float(V[lo]), "I_min": float(I[lo])}
+    p |= {"E_max": E[hi] if E is not None else np.nan, "J_max": J[hi] if J is not None else np.nan,
+          "E_min": E[lo] if E is not None else np.nan, "J_min": J[lo] if J is not None else np.nan}
+    both = E is not None and J is not None
+    p |= {"J_at_pos": read(E, J, at) if both else np.nan, "J_at_neg": read(E, J, -at) if both else np.nan}
+    return IV(V, I, E, J, p, notes)
+
+
+def series(r: IV, view):
+    """(x, y) of a view, or None"""
+    _, _, _, _, x, log = next(v for v in VIEWS if v[0] == view)
+    a, b = (r.V, r.I) if x == "V" else (r.E, r.J)
+    return None if a is None or b is None else (a, np.abs(b) if log else b)
+
+
+def table(items):
+    """Columns for the sheet "I-V". items: [(legend text, IV), ...]"""
+    out = []
+    for name, r in items:
+        out += [("V", "V", name, r.V), ("I", "A", name, r.I), ("|I|", "A", name, np.abs(r.I))]
+        if r.E is not None and r.J is not None:
+            out += [("E", "MV/cm", name, r.E), ("J", "A/cm²", name, r.J), ("|J|", "A/cm²", name, np.abs(r.J))]
+    return out
+
+
+def save_csv(rows, path, at):
+    """rows: iterable of (table, area_um2, thickness_nm, IV)"""
+    import csv
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        keys = ("V_max", "I_max", "V_min", "I_min", "E_max", "J_max", "E_min", "J_min", "J_at_pos", "J_at_neg")
+        units = {"V": "V", "I": "A", "E": "MV_cm", "J": "A_cm2"}
+        w.writerow(["File", "Area_um2", "Thickness_nm", *(f"{k}_{units[k[0]]}" if "at" not in k else f"absJ_at_{'+' if k.endswith('pos') else '-'}{at:g}_MV_cm_{units['J']}" for k in keys), "Notes"])
+        for t, area, thick, r in rows:
+            w.writerow([t.label, area, thick, *("" if r.params[k] != r.params[k] else f"{r.params[k]:.6g}" for k in keys), " | ".join(r.notes)])

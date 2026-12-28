@@ -45,21 +45,25 @@ def pund(path, ec=4.6, pr=115, volts=39, seed=1, d=60):
 
 
 def dhm(path, frequencies=(1000, 10000), ec=4.4, pr=110, volts=36, d=60):
+    """Loop 2 starts with +V and loop 3 with -V, both from a film that relaxed in the pause before them. Loop 1 is the second half of
+    loop 3 followed by the second half of loop 2. Its mean current is subtracted, and P is centred between +Vmax and -Vmax"""
     rng, n, out = np.random.default_rng(7), 801, []
     for k, f in enumerate(frequencies, 1):
         t = np.linspace(0, 1 / f, n)
-        V = volts * np.where(t * f < 0.25, 4 * t * f, np.where(t * f < 0.75, 2 - 4 * t * f, 4 * t * f - 4))
-        E, e = V / d * 10, ec * (f / 1000) ** 0.05
-        a, b = n // 4, 3 * n // 4
-        P = np.r_[np.tanh((E[:a] - e) / 0.5), np.tanh((E[a:b] + e) / 0.5), np.tanh((E[b:] - e) / 0.5)] * pr
-        J = np.gradient(P, t) * 1e-6 + EPS * np.gradient(V / (d * 1e-7), t)
-        J = J + np.sign(E) * 30 * np.sinh(abs(E) * 0.8) / np.sinh(4.8) * J.max() / 1500
-        current = J * CM2 + rng.normal(0, 0.003 * J.max() * CM2, n)
-        Q = _charge(current, t) / CM2 * 1e6
-        Q -= (Q.max() + Q.min()) / 2
+        V, h = volts * np.interp(t * f, [0, .25, .75, 1], [0, 1, -1, 0]), n // 2
+        vc, top = ec * (f / 1000) ** 0.05 * d / 10, 8 * pr * f * 1e-6 * volts / 3          # top: about the height of the switching peak
+        I2, I3 = (_film(rng, t, v, start, pr, vc, 3, EPS / (d * 1e-7) * 1e6) + np.sign(v) * top / 50 * np.sinh(abs(v / d) * 8) / np.sinh(4.8) * CM2
+                  for v, start in ((V, -.93), (-V, .93)))
+        I1 = np.r_[I3[h:], I2[h + 1:]]
+        offset = I1.mean()
+        P1, P2, P3 = (_charge(i - offset, t) / CM2 * 1e6 for i in (I1, I2, I3))
+        up, down = V.argmax(), V.argmin()
+        P1 -= (P1[up] + P1[down]) / 2
+        P2 += P1[up] - P2[up]
+        P3 += P1[down] - P3[up]
         out.append(f"\nTable {k}\n{NOTE}\nArea [mm2]: {MM2}\nThickness [nm]: {d}\nHysteresis Frequency [Hz]: {f}\n"
                    f"Hysteresis Amplitude [V]: {volts}\nTime [s]\tV+ [V]\tV- [V]\tI1 [A]\tP1 [uC/cm2]\tI2 [A]\tP2 [uC/cm2]\tI3 [A]\tP3 [uC/cm2]\n"
-                   + _table([t, V, -V, current, Q, current, Q, -current, -Q]))
+                   + _table([t, V, -V, I1 - offset, P1, I2 - offset, P2, I3 - offset, P3]))
     path.write_text("DynamicHysteresis\n" + "\n".join(out), encoding="utf-8")
 
 
@@ -127,6 +131,17 @@ def _book(path, run, module, inputs, head, rows):
               *([k, "Input", "DOUBLE", v] for k, v in (*inputs, ("Area [um2]", UM2), ("Thickness [nm]", 10)))):
         s.append(r)
     wb.save(path)
+
+
+def keithley_cv(path):
+    """A sweep of the capacitance unit (CVU): parallel capacitance and conductance of a 10 nm film at 100 kHz"""
+    V = np.round(np.r_[np.arange(0, 3, .05), np.arange(3, -3, -.05), np.arange(-3, .01, .05)], 4)
+    rng, f = np.random.default_rng(9), 1e5
+    bump = np.exp(-((V - np.where(np.gradient(V) > 0, 1.1, -1.1)) / .55) ** 2)
+    C = (27 * (1 - .03 * abs(V)) + 9 * bump) * 8.8541878e-12 * UM2 * 1e-12 / 10e-9 * (1 + rng.normal(0, .001, V.size))
+    tan = (.008 + .006 * bump + .0004 * np.exp(abs(V) / .8)) * (1 + rng.normal(0, .01, V.size))
+    _book(path, "Run13", "cv-cap", [("AC Drive (mV RMS)", "30")], ["Time", "Cp_GB", "Gp_GB", "DCV_GB", "F_GB", "CVU1S"],
+          [[_short(.2 * i), _short(c), _short(2 * np.pi * f * c * d), v, f, 0] for i, (v, c, d) in enumerate(zip(V.tolist(), C, tan))])
 
 
 def keithley(folder):
@@ -324,6 +339,7 @@ def write_all(folder):
     fm(folder / "FM.dat")
     cv(folder / "CV.dat")
     keithley(folder)
+    keithley_cv(folder / "Keithley_CV.xlsx")
     processed(folder / "Processed_kinetics.xlsx")
     abrupt(folder / "Processed_abrupt.xlsx")
     dc_iv(folder)

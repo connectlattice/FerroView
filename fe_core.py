@@ -37,6 +37,14 @@ PARAMETERS = [
     ("Pmax_neg_uC_cm2", "Pmax−", "µC/cm²"),
 ]
 
+SWITCHED = ("TwoPr_C_minus_B_uC_cm2", "2Pr (C − B)", "µC/cm²")      # only the FM-DHM test has it
+
+
+def parameters(results):
+    """PARAMETERS, with 2Pr from loops C − B behind 2Pr if one of the results has it"""
+    k = [key for key, *_ in PARAMETERS].index("TwoPr_uC_cm2") + 1
+    return PARAMETERS[:k] + [SWITCHED] * any(r and SWITCHED[0] in r.params for r in results) + PARAMETERS[k:]
+
 
 class DataError(Exception):
     """A problem worth showing to the user as it is."""
@@ -56,26 +64,39 @@ class Measurement:
     path: Path
     index: int
     count: int
-    kind: str              # "PUND", "DHM", "FM" (fatigue / endurance), "CV", "KIN" (switching kinetics), "FIT" (a processed curve) or "IV" (DC I-V)
-    sets: list             # PUND: the pulses in file order. DHM: loops 1, 2, 3
+    # "PUND", "DHM", "FM" (fatigue / endurance), "CV", "IV" (DC I-V), "KIN" (switching kinetics), "FIT" (a processed curve of them)
+    # or "DONE" (a curve that was saved together with its fit)
+    kind: str
+    sets: list             # PUND: the pulses in file order. DHM: the loops
     meta: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
     columns: dict = field(default_factory=dict)   # FM and CV: column name (as in the file) -> values, by cycle number
     tag: str = ""                                 # which measurement of the file, e.g. "1-DHM" of a fatigue run, or the sheet
     sample: str = ""                              # FIT: the name without the voltage. FM: a name better than that of the file
     charge: bool = False                          # Keithley: the P of the sets is charge in µC, not yet divided by the area
+    loops: tuple = ()                             # DHM with several loops: which one every set is, see LOOPS
 
     @property
     def label(self) -> str:
         if self.kind == "FM":
             return self.sample or self.path.stem + (f"_{self.tag}" if self.tag else "")
-        if self.kind in ("KIN", "FIT"):
+        if self.kind in ("KIN", "FIT", "DONE"):
             return self.tag
         return self.path.stem + (f"_{self.tag}" if self.tag else f"_T{self.index}" if self.count > 1 else "")
 
     @property
     def needs_thickness(self) -> bool:
-        return not (self.kind in ("KIN", "FIT") or self.kind == "FM" and self.charge)
+        return not (self.kind in ("KIN", "FIT", "DONE") or self.kind == "FM" and self.charge)
+
+    @property
+    def instrument(self) -> str:
+        """"tf" (aixACCT, for example the TF3000), "k4200", "k2636" or "" if the file does not tell"""
+        name = self.meta.get("Instrument", "")
+        if "2636" in name:
+            return "k2636"
+        if "4200" in name or self.charge or self.kind == "KIN":
+            return "k4200"
+        return "" if self.kind == "IV" else "tf"
 
     @property
     def conditions(self) -> str:
@@ -83,7 +104,7 @@ class Measurement:
         out = []
         if self.kind == "KIN":
             return f"{len(self.sets)} run" + ("s" if len(self.sets) != 1 else "")
-        if self.kind == "FIT":
+        if self.kind in ("FIT", "DONE"):
             return f"{len(self.sets[0].t)} widths"
         if self.kind == "IV":
             lo, hi = (float(f(self.sets[0][0])) for f in (np.min, np.max))
@@ -95,6 +116,8 @@ class Measurement:
                 if hit:
                     k = unit == "Hz" and hit[1] >= 1000
                     out.append(f"{hit[1] / 1000 if k else hit[1]:.4g} {'kHz' if k else unit}")
+            if ac := self._meta_number("ssamplitude ["):
+                out.append("small signal " + (f"{ac[1]:.4g} V" if ac[1] >= 1 else f"{ac[1] * 1000:.4g} mV"))
             return ", ".join(out)
         cycles = next((_num(v) for k, v in self.meta.items() if k.lower() == "total cycles"), np.nan)
         if not fm and np.isfinite(cycles):
@@ -146,16 +169,20 @@ class Measurement:
         return v * {"[nm]": 1.0, "[um]": 1e3, "[mm]": 1e6}.get(key[key.find("["):], np.nan)
 
 
+# The loops of a DHM measurement. The TF3000 and the FM-DHM test of the Keithley run three triangular loops, with a pause before each:
+# A (0, +V, −V, 0), B (0, −V, +V, 0) and C (0, −V, +V, 0). The TF3000 saves A as I2, P2 and C as I3, P3; I1, P1 is the second half of C
+# joined with the second half of A
+LOOPS = {"AC": "A and C joined", "A": "Loop A", "B": "Loop B", "C": "Loop C", "CB": "C − B"}
+
+
 @dataclass
 class Options:
     pulse_order: str = "PUND"      # or "NDPU"
-    centre_loop: bool = False      # remove a constant vertical offset
-    rescale_area: bool = False     # correct P when the tester used another area
     matlab_parameters: bool = False  # PUND Pr/Ec exactly as in the MATLAB script
     kin_window: float | None = None  # kinetics: use only the first part of the reads, s
     kin_full: float | None = None    # kinetics: Psw = ΔQ/A that counts as 100 %, µC/cm²
     iv_field: float = 1.0          # DC IV: field at which J is listed, MV/cm
-    dhm_loop: int = 1              # 1 = I1/P1 as in the MATLAB scripts, 2 or 3
+    dhm_loop: str = "AC"           # see LOOPS. A file without this loop shows its joined loop, or the only one it has
 
 
 @dataclass
@@ -173,6 +200,8 @@ class Result:
     notes: list
     V: np.ndarray = None   # DHM only
     I: np.ndarray = None
+    t: np.ndarray = None
+    loop: str = ""         # DHM with several loops: which one this is, see LOOPS
 
     @property
     def E(self):
@@ -195,6 +224,19 @@ class Endurance:
     area_um2: float
     thickness_nm: float
     notes: list
+    family: str = "tf"     # how it was measured: "tf" (DHM of the aixACCT), "fmdhm" (DHM of the Keithley) or "pund" (PUND of the Keithley)
+    labels: dict = field(default_factory=dict)     # names in the menu that say more than ENDURANCE
+
+    @property
+    def shown_cycles(self):
+        """0 cycles has no place on a logarithmic axis: it is drawn at 0.1, as on the TF3000"""
+        n = self.cycles
+        return np.where(n == 0, 0.1, n) if (n == 0).any() and n[n > 0].size and n[n > 0].min() > 0.1 else n
+
+    def has(self, quantity):
+        """Is there at least one value of this quantity of ENDURANCE?"""
+        curves = next(c for k, _, _, _, c, _ in ENDURANCE if k == quantity)
+        return any(c in self.series and np.isfinite(self.series[c]).any() for c in curves)
 
 
 @dataclass
@@ -229,7 +271,9 @@ CV_PARAMETERS = [
 ENDURANCE = [
     ("Pr", "Pr+ and Pr−", "P$_r$", "µC/cm²", ("Pr+", "Pr-"), True),
     ("2Pr", "2Pr", "2P$_r$", "µC/cm²", ("2Pr",), True),
+    ("2PrCB", "2Pr (C − B)", "2P$_r$", "µC/cm²", ("2Pr C-B",), True),
     ("Ec", "Ec+ and Ec−", "E$_c$", "MV/cm", ("Ec+", "Ec-"), True),
+    ("PrS", "Pr+ and Pr− (from summary.csv)", "P$_r$", "µC/cm²", ("PrS+", "PrS-"), True),
     ("Shift", "Shift of Ec (imprint)", "E$_{shift}$", "MV/cm", ("Eshift",), True),
     ("Prrel", "Pr,rel+ and Pr,rel−", "P$_{r,rel}$", "µC/cm²", ("Prrel+", "Prrel-"), True),
     ("Psw", "Psw and Pnsw", "P", "µC/cm²", ("Psw", "Pnsw"), False),
@@ -240,6 +284,11 @@ ENDURANCE = [
     ("eps", "Relative permittivity", "ε$_r$", "", ("eps",), True),
     ("R", "Resistance", "R", "Ω", ("R",), True),
 ]
+
+
+def curve_name(c):
+    """Name of a curve of ENDURANCE in legends and tables"""
+    return {"PrS+": "Pr+ (summary.csv)", "PrS-": "Pr− (summary.csv)", "2Pr C-B": "2Pr (C − B)", "eps": "εr"}.get(c, c.replace("-", "−"))
 
 
 # --------------------------------------------------------------------------
@@ -373,6 +422,8 @@ def _layout(header, width):
             if None not in (v, i, p):
                 out.append({q: (c, _scale(q, cells[c], notes))
                             for q, c in (("t", starts[0]), ("V", v), ("I", i), ("P", p))})
+                if k == "2" and vm != vp:            # it may belong to V-: load_file() decides
+                    out[-1]["other"] = (vm, _scale("V", cells[vm], notes))
         if out:
             return "DHM", out, list(dict.fromkeys(notes))
 
@@ -471,12 +522,15 @@ def load_file(path) -> list:
         kind, cmap, notes = _layout(header, numeric)
         if kind and max(m[q][0] for m in cmap for q in m) < M.shape[1]:
             sets = [PulseSet(*(M[:, m[q][0]] * m[q][1] for q in "tVIP")) for m in cmap]
+            for m, s in zip(cmap, sets):             # current and voltage of loop 2 fit together as in loop 1
+                if "other" in m and np.nansum(sets[0].V * sets[0].I) * np.nansum(s.V * s.I) < 0:
+                    s.V = M[:, m["other"][0]] * m["other"][1]
             if kind == "PUND":
                 named = sum(bool(re.match(r"time\b", c, re.I)) for c in _cells(header or [])) >= 4
                 if not named and not _looks_like_pund(sets):
                     continue                      # many columns, but something else
                 _repair_time(sets, notes)
-            found.append(Measurement(path, 0, 0, kind, sets, meta, notes))
+            found.append(Measurement(path, 0, 0, kind, sets, meta, notes, loops=("AC", "A", "C")[:len(sets)] if kind == "DHM" and len(sets) > 1 else ()))
     if not found:
         raise DataError(f"No measurement was recognised. Found {numeric} numeric columns. PUND needs at least 16 (time, V, I, P for four pulses) "
                         "and DHM at least 5 (time, V+, V−, I1, P1).")
@@ -630,8 +684,7 @@ def _coercive(E, P, s, name, notes):
     p = s * P[:k + 1]
     i = np.flatnonzero((p[:-1] < 0) & (p[1:] >= 0))
     if not i.size:
-        notes.append(f"{name}: P does not cross zero on the rising edge. "
-                     "The loop may be shifted vertically; try “Centre loop vertically”.")
+        notes.append(f"{name}: P does not cross zero on the rising edge, so Ec cannot be read.")
         return np.nan
     i = i[0]
     return _interp_zero(p[i:i + 2], E[i:i + 2])
@@ -698,26 +751,24 @@ def process(table: Measurement, area_um2: float, thickness_nm: float,
     return (_process_dhm if table.kind == "DHM" else _process_pund)(table, area_um2, thickness_nm, opt)
 
 
-def _area_factor(table, area_um2, thickness_nm, opt, notes):
-    """The tester already divided by its own area to get P. Returns the correction, or 1.
+def _area_factor(table, area_um2, thickness_nm, notes):
+    """The tester already divided by its own area to get P. Returns the factor to the area that the user entered.
     Keithley files hold charge: there the factor is 1/area."""
     if table.charge:
         return 1 / (area_um2 * 1e-8)
     factor = 1.0
     a_test, how = tester_area_um2(table)
-    if a_test and abs(a_test / area_um2 - 1) > 0.03:
-        if opt.rescale_area:
-            factor = a_test / area_um2
-            notes.append(f"Polarization rescaled by {factor:.4g} "
-                         f"(tester area {a_test:.6g} µm² {how}, your area {area_um2:.6g} µm²).")
-        else:
-            notes.append(f"Area mismatch: the tester calculated P with {a_test:.6g} µm² ({how}), but you entered "
-                         f"{area_um2:.6g} µm². J uses your area and P still uses the tester's. "
-                         "If your value is the right one, tick “Correct P for my electrode area”.")
+    if a_test and abs(a_test / area_um2 - 1) > (1e-9 if how == "stored in the file" else 0.03):
+        factor = a_test / area_um2
+        if abs(factor - 1) > 0.005:
+            notes.append(f"P was calculated again with your electrode area, {area_um2:.6g} µm². The tester used {a_test:.6g} µm² ({how}).")
     t_file = table.file_thickness_nm
     if t_file and np.isfinite(t_file) and abs(t_file / thickness_nm - 1) > 0.03:
         notes.append(f"The file header says {t_file:.6g} nm; you entered {thickness_nm:.6g} nm. Your value is used.")
     return factor
+
+
+D33_NOISE = 0.1                    # pm/V. The column is always in the file, but without a displacement measurement it holds only noise
 
 
 def _process_cv(table, area_um2, thickness_nm):
@@ -745,7 +796,9 @@ def _process_cv(table, area_um2, thickness_nm):
     if tan is not None:
         series["tan"] = tan[ok]
     if d33 is not None:
-        series["d33"] = d33[ok] * {"nm/V": 1e3, "m/V": 1e12}.get(unit, 1.0)
+        d33 = d33[ok] * {"nm/V": 1e3, "m/V": 1e12}.get(unit, 1.0)
+        if np.isfinite(d33).any() and np.nanmax(np.abs(d33)) > D33_NOISE:
+            series["d33"] = d33
 
     def at_zero(y):
         """Mean of all passes through 0 V."""
@@ -788,19 +841,19 @@ def _process_charges(table, area_um2, thickness_nm):
     k = 1e6 / (area_um2 * 1e-8)           # C -> µC/cm²
     P, U, N, D, Q = (table.columns[f"{x} [C]"] * k for x in ("P", "U", "N", "D", "Qsw"))
     series = {"Pr+": (P - U) / 2, "Pr-": (N - D) / 2, "2Pr": Q, "Psw": (P - N) / 2, "Pnsw": (U - D) / 2, "dPsw": Q}
-    return Endurance(table.columns["Cycles"], series, area_um2, thickness_nm, list(table.notes))
+    return Endurance(table.columns["Cycles"], series, area_um2, thickness_nm, list(table.notes), "pund")
 
 
 def _process_endurance(table, area_um2, thickness_nm, opt):
     if table.charge:
         return _process_charges(table, area_um2, thickness_nm)
     notes = list(table.notes)
-    factor = _area_factor(table, area_um2, thickness_nm, opt, notes)
+    factor = _area_factor(table, area_um2, thickness_nm, notes)
     field_, area = 10 / thickness_nm, area_um2 * 1e-8         # V -> MV/cm, cm²
     # name in the file (without unit): name here, factor
     known = {"Pr+": ("Pr+", factor), "Pr-": ("Pr-", factor), "Prrel+": ("Prrel+", factor), "Prrel-": ("Prrel-", factor),
              "Psw": ("Psw", factor), "Pnsw": ("Pnsw", factor), "dPsw": ("dPsw", factor),
-             "Vc+": ("Ec+", field_), "Vc-": ("Ec-", field_), "VcShift": ("Eshift", field_),
+             "2Pr C-B": ("2Pr C-B", factor), "Summary Pr+": ("PrS+", factor), "Summary Pr-": ("PrS-", factor), "Vc+": ("Ec+", field_), "Vc-": ("Ec-", field_), "VcShift": ("Eshift", field_),
              "Pvmax+": ("Pmax+", factor), "Pvmax-": ("Pmax-", factor), "Pmax": ("Pmax+", factor), "Pmax-": ("Pmax-", factor),
              "Ipk+": ("Jpk+", 1 / area), "Ipk-": ("Jpk-", 1 / area), "Wloss": ("Wloss", factor),
              "Cls": ("eps", thickness_nm * 1e-7 / (8.8541878e-14 * area)), "Rav": ("R", 1.0)}     # C d / (eps0 A)
@@ -815,31 +868,127 @@ def _process_endurance(table, area_um2, thickness_nm, opt):
         series["dPsw"] = series["Psw"] - series["Pnsw"]
     if not series:
         raise DataError("The endurance table has no column this program knows (Pr, Vc, Psw …).")
-    return Endurance(table.columns["Cycles"], series, area_um2, thickness_nm, notes)
+    out = Endurance(table.columns["Cycles"], series, area_um2, thickness_nm, notes)
+    if loops := table.meta.get("Loops"):                      # FM-DHM test: "A and C joined" or "loop A"
+        out.family, out.labels = "fmdhm", {k: f"{menu} ({loops})" for k, menu, *_ in ENDURANCE if k in ("Pr", "2Pr", "Ec")}
+    return out
+
+
+# --------------------------------------------------------------------------
+# DHM
+# --------------------------------------------------------------------------
+def _integral(y, t):
+    return np.concatenate([[0.0], np.cumsum(np.diff(t) * (y[1:] + y[:-1]) / 2)])
+
+
+def _can_join(sets):
+    """Do A (first +V, then −V) and C (first −V, then +V) fit together?"""
+    if not {"A", "C"} <= set(sets):
+        return False
+    a, c = sets["A"].V, sets["C"].V
+    same = abs(np.ptp(a) - np.ptp(c)) < 0.03 * np.ptp(a)
+    return bool(same and a.argmax() < a.argmin() and c.argmin() < c.argmax())
+
+
+def dhm_loops(table):
+    """The loops that this DHM measurement can show (keys of LOOPS). Empty if there is only one"""
+    if table.kind != "DHM" or len(table.loops) < 2:
+        return []
+    joined = "AC" in table.loops or _can_join(dict(zip(table.loops, table.sets)))
+    return ["AC"] * joined + [k for k in "ABC" if k in table.loops] + ["CB"] * ("Charge C-B [C]" in table.meta)
+
+
+def join_loops(sets, area_cm2):
+    """The loops of the FM-DHM test of the Keithley in the way of the TF3000: ({"AC": (t, V, I, P), "A": ...}, subtracted current).
+
+    sets: {"A": PulseSet, ...} with the measured current (A). P is in µC/cm².
+    The joined loop is the second half of C (0, +V, 0) followed by the second half of A (0, −V, 0). Each half starts in the state in
+    which the other one ends, so this loop is closed, and its mean current is an offset: it is subtracted from every loop. Zero of P
+    is halfway between P at +Vmax and P at −Vmax. The film is in the same state at +Vmax in every loop, so A and B get the P of the
+    joined loop there; C gets it at −Vmax, as the TF3000 does it."""
+    A, C, k = sets["A"], sets["C"], 1e6 / area_cm2
+    a, c = len(A.t) // 2, len(C.t) // 2
+    up, down = C.V[c:], A.V[a:]
+    offset = float(np.mean(np.concatenate([C.I[c:], A.I[a:]])))
+    p1 = _integral(C.I[c:] - offset, C.t[c:]) * k
+    p2 = _integral(A.I[a:] - offset, A.t[a:]) * k + p1[-1]
+    middle = (p1[up.argmax()] + p2[down.argmin()]) / 2
+    top = p1[up.argmax()] - middle
+    t = np.concatenate([C.t[c:] - C.t[c], A.t[a:] - A.t[a] + C.t[-1] - C.t[c] + np.median(np.diff(C.t))])
+    out = {"AC": (t, np.concatenate([up, down]), np.concatenate([C.I[c:], A.I[a:]]) - offset, np.concatenate([p1, p2]) - middle)}
+    for name, x in sets.items():
+        P = _integral(x.I - offset, x.t) * k
+        at, there = (x.V.argmin(), -top) if name == "C" else (x.V.argmax(), top)
+        out[name] = (x.t - x.t[0], x.V, x.I - offset, P - P[at] + there)
+    return out, offset
+
+
+def _dhm_curves(table, area_um2, thickness_nm, loop, notes):
+    """(t, V, I, P in µC/cm², name of the loop)"""
+    have, area = dhm_loops(table), area_um2 * 1e-8
+    loop = loop if loop in have else (have or [""])[0]
+    sets = dict(zip(table.loops, table.sets))
+    if table.charge and loop == "CB":
+        B, C = sets["B"], sets["C"]
+        h = len(C.t) // 2                                     # 0, −V, 0: here C switches and B does not
+        P = _integral((C.I - B.I)[:h], C.t[:h]) * 1e6 / area
+        notes.append("Loop C switches in its negative half and loop B does not. Their difference is the switching part: current that is the same "
+                     "in both loops, such as leakage, is removed.")
+        return C.t[:h] - C.t[0], C.V[:h], (C.I - B.I)[:h], P - (P[0] + P[-1]) / 2, loop
+    if table.charge and "AC" in have:
+        curves, offset = join_loops(sets, area)
+        t, V, I, P = curves[loop]
+        if loop == "AC":
+            notes.append("The second halves of loops C and A are joined to one loop, as on the TF3000. Pr+ and Pr− still include leakage.")
+        else:
+            notes.append(f"{LOOPS[loop]} of the FM-DHM test. Its height is that of the joined loop at {'−' if loop == 'C' else '+'}Vmax, as on the TF3000.")
+        part = abs(offset) * (curves["AC"][0][-1] - curves["AC"][0][0]) * 1e6 / area / np.ptp(curves["AC"][3])
+        notes.append(f"A mean current of {f'{offset * 1e6:.3g}'.replace('-', '−')} µA was subtracted, as on the TF3000."
+                     + (f" Its charge is {100 * part:.0f} % of the height of the loop: the film leaks more in one direction than in the other." if part > 0.1 else ""))
+        return t, V, I, P, loop
+    d = sets[loop] if loop else table.sets[0]
+    t, V, I, P = _clean(d.t, d.V, d.I, d.P)
+    if V.size < 5:
+        raise DataError("No valid data points in this loop.")
+    if table.charge and table.loops:                          # FM-DHM test without a loop C: only this loop is left to find the offset
+        offset = float(np.mean(I))
+        I = I - offset
+        P = _integral(I, t) * 1e6
+        notes.append(f"This file has no loops A and C to join, so loop {table.loops[0]} is shown. Its mean current of {f'{offset * 1e6:.3g}'.replace('-', '−')} µA was subtracted.")
+    P = P * _area_factor(table, area_um2, thickness_nm, notes)
+    if table.instrument == "k4200":                           # the starting charge is not known. Zero of P as on the TF3000
+        net = P[-1] - P[0]
+        P = P - (P[V.argmax()] + P[V.argmin()]) / 2
+        if table.charge and abs(net) > 0.1 * np.ptp(P):
+            notes.append(f"The loop does not close: {f'{net:+.4g}'.replace('-', '−')} µC/cm² is left at its end. This is leakage, or the film was not "
+                         "poled before the loop. Pr and Ec are then only approximate.")
+    elif loop in ("A", "C"):
+        notes.append(f"{LOOPS[loop]} as the tester saved it (columns {'I2, P2' if loop == 'A' else 'I3, P3'}).")
+    return t, V, I, P, loop
+
+
+def _crosses(p):
+    return bool(((p[:-1] < 0) & (p[1:] >= 0)).any())
 
 
 def _process_dhm(table, area_um2, thickness_nm, opt):
     notes = list(table.notes)
-    if opt.dhm_loop > len(table.sets):
-        raise DataError(f"This file has no DHM loop {opt.dhm_loop}.")
-    d = table.sets[opt.dhm_loop - 1]
-    V, I, P = _clean(d.V, d.I, d.P)
-    if V.size < 5:
-        raise DataError("No valid data points in this loop.")
+    t, V, I, P, loop = _dhm_curves(table, area_um2, thickness_nm, opt.dhm_loop, notes)
     E = V / (thickness_nm * 1e-7) / 1e6
     J = I / (area_um2 * 1e-8)
-    P = P * _area_factor(table, area_um2, thickness_nm, opt, notes)
-    if table.charge:
-        # the charge is counted from the first point, so its zero has no meaning: put it halfway between the extremes
-        net = P[-1] - P[0]
-        P = P - (P.max() + P.min()) / 2
-        if abs(net) > 0.1 * np.ptp(P):
-            notes.append(f"The loop does not close: {net:+.4g} µC/cm² is left at its end. This is leakage, or the film was not "
-                         "poled before the loop. Pr and Ec are then only approximate.")
+    switched = _num(table.meta.get("Charge C-B [C]")) * 1e6 / (area_um2 * 1e-8)          # FM-DHM test
+    if np.isfinite(switched):
+        notes.append(f"2Pr from loops C − B: {switched:.4g} µC/cm². Leakage that is the same in both loops is removed here.")
+    params, none = dict.fromkeys((k for k, *_ in PARAMETERS), np.nan), np.array([])
 
-    if np.isfinite(q := _num(table.meta.get("Charge C-B [C]"))):
-        notes.append(f"2Pr from loops C − B: {q * 1e6 / (area_um2 * 1e-8):.4g} µC/cm². Only the negative half of C switches, not that of "
-                     "B, so leakage that is equal in both cancels. For a leaky film this is closer to the switched charge than Pr+ − Pr−.")
+    def result():
+        if np.isfinite(switched):
+            params[SWITCHED[0]] = switched
+        return Result(E, P, J, none, none, none, area_um2, thickness_nm, {k: float(v) for k, v in params.items()}, notes, V, I, t, loop)
+    if loop == "CB":                                          # only the half in which the film switches
+        ej, j = _current_peak(E, J, -1, "Negative side", notes)
+        params |= {"TwoPr_uC_cm2": abs(P[-1] - P[0]), "Ec_neg_MV_cm": _coercive(E, P, -1, "Negative side", notes), "EJpeak_neg_MV_cm": ej, "Jpeak_neg_A_cm2": j}
+        return result()
 
     # The loop visits one field peak first (k1, sign s1) and then the other (k2)
     k1, k2 = sorted((int(np.argmax(E)), int(np.argmin(E))))
@@ -847,25 +996,20 @@ def _process_dhm(table, area_um2, thickness_nm, opt):
     if not (E.max() > 0 > E.min()):
         raise DataError("The voltage does not reach both polarities, so this is not a full loop.")
     name = {1: "Positive side", -1: "Negative side"}
-
-    def remanents(p, log):
-        a = _remanent(E[:k2 + 1], p[:k2 + 1], s1, name[s1], log)
-        b = _remanent(E[k1:], p[k1:], -s1, name[-s1], log)
-        return (a, b) if s1 > 0 else (b, a)
-    if opt.centre_loop:
-        shift = float(np.mean(remanents(P, [])))
-        if np.isfinite(shift):
-            P = P - shift
-            notes.append(f"Loop centred: {shift:+.4g} µC/cm² vertical offset removed.")
-    pr_p, pr_n = remanents(P, notes)
+    if table.instrument == "tf" and not (_crosses(s1 * P[:k1 + 1]) and _crosses(-s1 * P[k1:k2 + 1])):
+        shift = (P[k1] + P[k2]) / 2                           # P of this file was never centred
+        P = P - shift
+        notes.append(f"P does not cross zero in this file, so the loop was moved by {-shift:+.4g} µC/cm²: P at +Vmax and P at −Vmax then have the same size.")
+    a = _remanent(E[:k2 + 1], P[:k2 + 1], s1, name[s1], notes)
+    b = _remanent(E[k1:], P[k1:], -s1, name[-s1], notes)
+    pr_p, pr_n = (a, b) if s1 > 0 else (b, a)
     ec, pk = {}, {}
     for s, a, b in ((s1, 0, k1 + 1), (-s1, k1, k2 + 1)):
         ec[s] = _coercive(E[a:b], P[a:b], s, name[s], notes)
         pk[s] = _current_peak(E[a:b], J[a:b], s, name[s], notes)
-    params = dict(zip((k for k, *_ in PARAMETERS), map(float, (
-        pr_p, pr_n, pr_p - pr_n, ec[1], ec[-1], pk[1][0], pk[-1][0], pk[1][1], pk[-1][1], P.max(), P.min()))))
-    none = np.array([])
-    return Result(E, P, J, none, none, none, area_um2, thickness_nm, params, notes, V, I)
+    params |= dict(zip((k for k, *_ in PARAMETERS), (
+        pr_p, pr_n, pr_p - pr_n, ec[1], ec[-1], pk[1][0], pk[-1][0], pk[1][1], pk[-1][1], P.max(), P.min())))
+    return result()
 
 
 def _process_pund(table, area_um2, thickness_nm, opt):
@@ -878,7 +1022,7 @@ def _process_pund(table, area_um2, thickness_nm, opt):
         return x[np.argmax(np.abs(x))] if x.size else 0.0
     if not (peak(P.V) > 0 and peak(U.V) > 0 and peak(N.V) < 0 and peak(D.V) < 0):
         raise DataError("The pulse voltages are not in the order + + − − expected for "
-                        f"{opt.pulse_order}. Check “PUND pulse order” and the Transient tab.")
+                        f"{opt.pulse_order}. Check “Pulse order” below the file list and the sub-tab Transient.")
 
     # Same steps as the MATLAB script
     P_pos = P.P - (U.P - _first_valid(U.P))
@@ -894,7 +1038,7 @@ def _process_pund(table, area_um2, thickness_nm, opt):
     if E_pos.size < 3 or E_neg.size < 3:
         raise DataError("No valid data points in one of the pulses.")
 
-    factor = _area_factor(table, area_um2, thickness_nm, opt, notes)
+    factor = _area_factor(table, area_um2, thickness_nm, notes)
     P_pos, P_neg = P_pos * factor, P_neg * factor
     if table.charge:                      # each branch runs from −Pr to +Pr, so 2Pr is the mean of P − U and N − D
         P_pos, P_neg = (x - (x[0] + x[-1]) / 2 for x in (P_pos, P_neg))
@@ -902,10 +1046,10 @@ def _process_pund(table, area_um2, thickness_nm, opt):
         if np.isfinite(qsw):
             notes.append(f"Qsw calculated by the Keithley: {qsw:.4g} µC/cm² with your area (compare with 2Pr).")
 
-    if opt.centre_loop:
-        shift = np.mean([P_pos[0], P_pos[-1], P_neg[0], P_neg[-1]])
+    elif not (_crosses(P_pos[:E_pos.argmax() + 1]) and _crosses(-P_neg[:E_neg.argmin() + 1])):
+        shift = np.mean([P_pos[0], P_pos[-1], P_neg[0], P_neg[-1]])          # P of this file was never centred
         P_pos, P_neg = P_pos - shift, P_neg - shift
-        notes.append(f"Loop centred: {shift:+.4g} µC/cm² vertical offset removed.")
+        notes.append(f"P does not cross zero in this file, so the loop was moved by {-shift:+.4g} µC/cm²: Pr+ and Pr− then have about the same size.")
 
     if opt.matlab_parameters:
         pr_p, pr_n = _matlab_at_zero(E_pos, P_pos), _matlab_at_zero(E_neg, P_neg)
@@ -978,7 +1122,7 @@ def save_loop_csv(result: Result, path):
             w.writerow([i, *(f"{v:.10g}" for v in row)])
 
 
-def save_workbook(table: Measurement, r: Result, path, width_s=None, delay_s=None, order="PUND", loop=1):
+def save_workbook(table: Measurement, r: Result, path, width_s=None, delay_s=None, order="PUND"):
     """One Excel file per measurement: data, pulse trains and file header."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
@@ -999,8 +1143,8 @@ def save_workbook(table: Measurement, r: Result, path, width_s=None, delay_s=Non
         ws.freeze_panes = "A2"
 
     if table.kind == "DHM":
-        sheet("Measurement Data", {"Voltage_V": r.V, "Electric_Field_MV_per_cm": r.E, f"Current_I{loop}_A": r.I,
-                                   "Current_Density_A_per_cm2": r.J, f"Polarization_P{loop}_uC_per_cm2": r.P})
+        sheet("Measurement Data", {"Time_s": r.t, "Voltage_V": r.V, "Electric_Field_MV_per_cm": r.E, "Current_A": r.I,
+                                   "Current_Density_A_per_cm2": r.J, "Polarization_uC_per_cm2": r.P})
     else:
         sheet("Loop", {"ElectricField_MV_cm": r.E, "Polarization_uC_cm2": r.P, "CurrentDensity_A_cm2": r.J})
         t, v, _ = pulse_train(table, "V", 5, width_s, delay_s)
@@ -1013,7 +1157,7 @@ def save_workbook(table: Measurement, r: Result, path, width_s=None, delay_s=Non
                 t, i = pulse_vs_time(table.sets[order.index(x)], "I", width_s)
                 cols |= {f"Time_{x}_s": t, f"Time_{x}_us": t * 1e6, f"Current_{x}_A": i, f"Current_{x}_mA": i * 1e3}
             sheet(name, cols)
-    info = dict(table.meta) | {"User_Input_Thickness_nm": r.thickness_nm, "User_Input_Area_um2": r.area_um2}
+    info = dict(table.meta) | {"User_Input_Thickness_nm": r.thickness_nm, "User_Input_Area_um2": r.area_um2} | ({"Loop": LOOPS[r.loop]} if r.loop else {})
     info |= {k: ("" if v != v else v) for k, v in r.params.items()}
     info |= {f"Note {i}": n for i, n in enumerate(r.notes, 1)}
 
@@ -1039,15 +1183,17 @@ def save_summary_csv(rows, path):
     extremes = (("Efield_min_MV_cm", "E", "min"), ("Efield_max_MV_cm", "E", "max"), ("P_min_uC_cm2", "P", "min"),
                 ("P_max_uC_cm2", "P", "max"), ("J_min_A_cm2", "J", "min"), ("J_max_A_cm2", "J", "max"))
     tester = ("Pr_pos_uC_cm2", "Pr_neg_uC_cm2", "Vc_pos_V", "Vc_neg_V")
+    rows = list(rows)
+    shown = parameters([r[3] for r in rows])
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(["File", "Table", "Type", "Conditions", "Area_um2", "Thickness_nm", *(k for k, *_ in PARAMETERS),
+        w.writerow(["File", "Table", "Type", "Loop", "Conditions", "Area_um2", "Thickness_nm", *(k for k, *_ in shown),
                     *(e[0] for e in extremes), *(f"Tester_{k}" for k in tester), "NumPoints", "Status", "Notes"])
         for table, area, thick, res, err in rows:
-            vals = [("" if res.params[k] != res.params[k] else f"{res.params[k]:.6g}") if res else ""
-                    for k, *_ in PARAMETERS]
+            vals = [f"{res.params[k]:.6g}" if res and res.params.get(k, np.nan) == res.params.get(k, np.nan) else ""
+                    for k, *_ in shown]
             vals += [f"{getattr(getattr(res, a), fn)():.6g}" if res else "" for _, a, fn in extremes]
             vals += [table.tester_values.get(k, "") for k in tester]
-            w.writerow([table.path.name, table.index, table.kind, table.conditions, area, thick, *vals,
+            w.writerow([table.path.name, table.index, table.kind, LOOPS.get(res.loop, "") if res else "", table.conditions, area, thick, *vals,
                         res.E.size if res else "", "OK" if res else "FAILED",
                         " | ".join(res.notes) if res else err])

@@ -18,13 +18,15 @@ import fe_fit as ff
 import fe_iv as iv
 import fe_kinetics as fk
 import fe_split as ks
-from fe_core import CV_QUANTITIES, ENDURANCE, pulse_train, pulse_vs_time
+from fe_core import CV_QUANTITIES, ENDURANCE, curve_name, pulse_train, pulse_vs_time
 
 BLUE, RED, INK = "#1F5FA8", "#C4401F", "#1E2329"
 PULSE, GAP = "#EEF0F3", "#E3D8EA"      # shading in the pulse trains
 
 _installed = {f.name for f in font_manager.fontManager.ttflist}
-matplotlib.rcParams["font.family"] = "sans-serif"
+_chinese = [f for f in ("Microsoft YaHei", "DengXian", "SimHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans CJK JP",
+                        "WenQuanYi Zen Hei") if f in _installed][:1]
+matplotlib.rcParams["font.family"] = ["sans-serif", *_chinese]      # the second one only for letters that the first one does not have
 matplotlib.rcParams["font.sans-serif"] = [
     f for f in ("Arial", "Helvetica", "Liberation Sans", "DejaVu Sans") if f in _installed]
 matplotlib.rcParams["mathtext.default"] = "regular"
@@ -331,12 +333,13 @@ def draw_endurance(ax, items, st: Style, quantity="Pr", looks=None):
         for k, name in enumerate(curves):
             if name not in r.series:
                 continue
-            ok = np.isfinite(r.series[name]) & ((r.cycles > 0) | linear)
-            text = name.replace("-", "−") if len(items) == 1 and len(curves) > 1 else label
-            ax.plot(r.cycles[ok], r.series[name][ok], color=color, ls=ls, lw=st.line_lw, marker="o", ms=size,
+            cycles = r.cycles if linear else r.shown_cycles                   # 0 cycles stands at 0.1 on the log axis
+            ok = np.isfinite(r.series[name]) & ((cycles > 0) | linear)
+            text = curve_name(name) if len(items) == 1 and len(curves) > 1 else label
+            ax.plot(cycles[ok], r.series[name][ok], color=color, ls=ls, lw=st.line_lw, marker="o", ms=size,
                     mew=st.line_lw * 0.8, mfc=color if k == 0 else "white",
-                    label=text if k == 0 or len(items) == 1 else f"_{label}, {name.replace('-', '−')}")
-            seen.append(r.cycles[ok])
+                    label=text if k == 0 or len(items) == 1 else f"_{label}, {curve_name(name)}")
+            seen.append(cycles[ok])
     if len(items) > 1 and not by_sign:
         for k, name in enumerate(curves):
             ax.plot([], [], color=INK, ls="", marker="o", ms=size, mfc=INK if k == 0 else "white",
@@ -529,7 +532,7 @@ def draw_fit(ax, items, st: Style, view="fit", name=None, looks=None):
     looks = looks or curve_colors(PALETTES["Default"], len(items))
     n = 4 if st.label_pt > 14 else 6
     if view in ("fwhm", "w2"):
-        groups = {k: [(c.voltage, f.fwhm if view == "fwhm" else 2 * f.p["w"]) for c in v if (f := c.fit(name))] for k, v in ff.by_sample(items).items()}
+        groups = {k: [(c.voltage, f.fwhm if view == "fwhm" else 2 * f.p["w"]) for c in v if (f := c.fit(name))] for k, v in ff.by_sample(items, name).items()}
         groups = {k: v for k, v in groups.items() if v}
         colors = [(st.p_color, "-")] if len(groups) == 1 else curve_colors(PALETTES["Default"], len(groups))
         for (sample, v), (color, _), m in zip(groups.items(), colors, "osD^vP*X" * 9):
@@ -672,23 +675,24 @@ def _pair(ax, table, a, b, order, st, width_s):
     _apply(ax, "y", "pair_I", uy, st, fy)
 
 
-def draw_transient(axes, table, st: Style, order="PUND", pair="PU", width_s=None, delay_s=None, loop=1):
-    """PUND: voltage train, current train, P vs U (or N vs D). DHM: V, I and P against time."""
+def draw_transient(axes, table, st: Style, order="PUND", pair="PU", width_s=None, delay_s=None, result=None):
+    """PUND: voltage train, current train, P vs U (or N vs D). DHM: V, I and P of the chosen loop against time."""
     if table.kind == "PUND":
         _train(axes[0], table, "V", order, st, width_s, delay_s)
         _train(axes[1], table, "I", order, st, width_s, delay_s)
         _pair(axes[2], table, *pair, order, st, width_s)
         return
-    s = table.sets[min(loop, len(table.sets)) - 1]
+    s = result if result is not None else table.sets[0]        # without area and thickness: the first loop as measured
+    charge = table.charge and result is None
     for ax, field, color in zip(axes, "VIP", (INK, st.j_color, st.p_color)):
         t, y = pulse_vs_time(s, field)
         ft, ut = _time_unit(t[-1])
-        fy, uy = {"V": (1, "V"), "P": charge_unit(y) if table.charge else (1, "µC/cm²")}.get(field) or _current_unit(y)
+        fy, uy = {"V": (1, "V"), "P": charge_unit(y) if charge else (1, "µC/cm²")}.get(field) or _current_unit(y)
         ax.axhline(0, color="#8D95A0", lw=0.8, label="_Zero")
-        ax.plot(t * ft, y * fy, color=color, lw=st.line_lw, label={"V": "_Voltage", "I": "_Current", "P": "_Charge" if table.charge else "_Polarization"}[field])
+        ax.plot(t * ft, y * fy, color=color, lw=st.line_lw, label={"V": "_Voltage", "I": "_Current", "P": "_Charge" if charge else "_Polarization"}[field])
         ax.margins(x=0.02, y=0.08)
         n = 4 if st.label_pt > 14 else 6
-        field = "Q" if field == "P" and table.charge else field
+        field = "Q" if field == "P" and charge else field
         _dress(ax, st, f"Time ({ut})", f"{field} ({uy})", nx=n, ny=n)
         _apply(ax, "x", "dhm_t", ut, st, ft)
         _apply(ax, "y", f"dhm_{field}", uy, st, fy)
@@ -742,8 +746,25 @@ def transient_figure(table, st: Style, **kw) -> Figure:
     return fig
 
 
-def grid_figure(items, st: Style, show="both") -> Figure:
-    """Up to three panels per row; every panel has the requested size."""
+def draw_any(ax, kind, r, st: Style, show="P"):
+    """One file as a small plot, for the tab All. kind: see fe_core.Measurement"""
+    one, look = [("", r)], [(st.p_color, "-")]
+    if kind in ("PUND", "DHM"):
+        draw_loop(ax, r, st, show)
+    elif kind == "FM":
+        draw_endurance(ax, one, st, next((k for k, *_ in ENDURANCE if r.has(k)), "Pr"), look)
+    elif kind == "CV":
+        draw_cv(ax, one, st, "C", look)
+    elif kind == "IV":
+        draw_iv(ax, one, st, "logJ" if iv.series(r, "logJ") else "logI", look)
+    elif kind == "KIN":
+        draw_kinetics(ax, one, st, "dP" if "dP" in r.series else "dQ", look)
+    else:
+        draw_fit(ax, one, st, "fit", ff.OWN if kind == "DONE" else None, look)
+
+
+def grid_figure(items, st: Style, show="P") -> Figure:
+    """Up to three panels per row; every panel has the requested size. items: [(title, kind, result), ...]"""
     n = len(items)
     cols = min(3, n)
     rows = -(-n // cols)
@@ -755,10 +776,10 @@ def grid_figure(items, st: Style, show="both") -> Figure:
         sf = subs[k // cols][k % cols]
         if k >= n:
             continue
-        label, r = items[k]
+        label, kind, r = items[k]
         sf.text(0.5, 1 - 0.02, shorten(label, int(w * 72 / 5.2)), ha="center", va="top", fontsize=9, color=INK)
         ax = sf.add_axes([0, 0, 1, 1])
-        draw_loop(ax, r, st, show)
+        draw_any(ax, kind, r, st, show)
         _place(sf.axes, w * 72, (h + title_h) * 72, st, title_h * 72)
     return fig
 

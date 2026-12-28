@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.12, 28 December 2026
+
+- **New tabs:** All, DHM, PUND, FM-Endurance, C–V, DC IV and Kinetics, with sub-tabs for TF3000, Keithley and Compare. The selected tab has a green border and stays until you click another one. The file list shows the files of the selected tab, and the drop-down lists offer only what these files have
+- **English and Chinese:** choose the language in a drop-down list when you install FerroView, or change it with one click at the right end of the menu bar. All texts are in one table, `languages.csv`; a new language is a new column. Axis labels and exported files stay in English
+- **Message about new versions:** when a new version is on GitHub and the computer is online, FerroView shows it after the start, with a download button. It can be switched off in the menu Help
+- **FM-DHM test of the Keithley:** the loops A and C are joined to one closed loop, as on the TF3000, for Pr+, Pr− and Ec, also against the cycles. C − B gives 2Pr without the leakage that both loops share. The values of the test itself are still there
+- **All hysteresis loops are centred as on the TF3000:** P at +Vmax and P at −Vmax have the same size. The box *Centre loop vertically* is gone
+- **Area and thickness that you type replace those of the file** in every value and plot. The box *Correct P for my electrode area* is gone
+- **FM-Endurance** (before: Endurance): 0 cycles are drawn at 0.1, as on the TF3000. Files of different tests can be compared
+- **C–V files of the Keithley 4200A** (capacitance unit), tested only with made-up files. The small signal is shown in the file list
+- **Kinetics:** the sub-tabs Data, Fitting and Compare. Processed curves go to Fitting by themselves; every fitted curve can be saved as its own file, and saved files are plotted together: symbols for the data, solid lines for the fits
+- **Nature (NPG)** color palette: ten colors as in figures of Nature journals
+- The Export window offers only what the ticked files have
+- aixACCT hysteresis files: loop 2 is paired with V+ or V−, whichever fits its current
+- FM-DHM files: tables with unused rows (zeros), and tests with `BaseCorr` 2, are read correctly
+
 ## 1.11, 25 December 2026
 
 - **Open in Origin:** the visible plot is drawn in Origin as an editable graph, with its data in a workbook. Curves, colors, legend, axis titles, ranges, scales and the second y axis are taken over. Needs Origin 2021 or later on the same computer; Origin starts by itself if it is closed

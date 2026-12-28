@@ -14,10 +14,10 @@ import fe_split as ks
 from fe_core import DataError, Measurement
 
 # key, menu, axis label, unit
-QUANTITIES = (("dQ", "Switched charge ΔQ", "ΔQ", "nC"), ("dP", "Switched polarization Psw = ΔQ/A", "Psw", "µC/cm²"),
+QUANTITIES = (("dQ", "Switched charge ΔQ", "ΔQ", "nC"), ("dP", "Switched polarization ΔQ/A", "Psw", "µC/cm²"),
               ("P", "ΔQ/2A (compare with Pr)", "ΔQ/2A", "µC/cm²"), ("f", "Switched fraction", "Fraction", ""))
 # key, menu
-VIEWS = (("diff|kin", "Switching current and kinetics, two plots"), ("kin", "Kinetics: against write width"),
+VIEWS = (("diff|kin", "Current and kinetics, two plots"), ("kin", "Kinetics: against write width"),
          ("reads", "Read 1 and Read 2"), ("diff", "Switching current: Read 1 − Read 2"),
          ("diffV", "Read 1 − Read 2 against voltage"), ("charge", "Charge during the read"),
          ("wave_V|wave_I", "Waveform as saved: voltage and current"), ("wave_V", "Waveform as saved: voltage"),

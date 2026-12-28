@@ -19,6 +19,20 @@ Some built-in palettes use colors from ColorBrewer, (c) 2002 Cynthia Brewer, Mar
 State University, licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
 Viridis, Plasma, Inferno and Magma were made by Nathaniel J. Smith, Stefan van der Walt and Eric Firing (CC0).
 """
+INSTALLER = """Installer
+---------
+The installer is made with Inno Setup, Copyright (C) 1997-2026 Jordan Russell, Portions Copyright (C) 2000-2026
+Martijn Laan (https://jrsoftware.org). Its Chinese texts come from
+https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation:
+
+"""
+
+
+def installer():
+    """With the license that stands at the top of the Chinese texts"""
+    lines = (ROOT / "tools" / "ChineseSimplified.isl").read_text(encoding="utf-8-sig").splitlines()
+    a, b = lines.index("; MIT License"), next(i for i, x in enumerate(lines) if x.startswith("; *** "))
+    return INSTALLER + "\n".join(x[2:] for x in lines[a:b]).strip() + "\n"
 
 
 def closure(names):
@@ -42,7 +56,7 @@ def main():
     out = ["FerroView includes the software listed here. Each part keeps its own license.",
            "FerroView itself is licensed under the GNU GPL version 3, see LICENSE.\n",
            f"Python {sys.version.split()[0]}\n------\n(c) Python Software Foundation. License: https://docs.python.org/3/license.html\n",
-           OTHER]
+           OTHER, installer()]
     for key, dist in sorted(closure(names).items()):
         texts = []
         for f in dist.files or []:
@@ -58,7 +72,7 @@ def main():
         body = FIXED.get(key) or "\n\n".join(texts) or f"License: {terms or 'see the project page'}"
         out.append(f"{title}\n{'-' * len(title)}\n" + (f"License: {terms}\n\n" if terms else "") + body + "\n")
     (ROOT / "THIRD_PARTY_NOTICES.txt").write_text("\n".join(out), encoding="utf-8")
-    print(f"THIRD_PARTY_NOTICES.txt: {len(out) - 4} packages")
+    print(f"THIRD_PARTY_NOTICES.txt: {len(out) - 5} packages")
 
 
 if __name__ == "__main__":

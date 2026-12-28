@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run with: python -m unittest discover -s tests"""
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from fe_colors import PALETTES, contrast_on_white, curve_colors      # noqa: E402
-from fe_core import (DataError, Options, load_file, process, pulse_train, pulse_vs_time,      # noqa: E402
+from fe_core import (SWITCHED, DataError, Options, dhm_loops, load_file, process, pulse_train, pulse_vs_time,      # noqa: E402
                      tester_area_um2)
 
 sys.path.insert(0, str(ROOT / "tests"))
@@ -233,12 +234,26 @@ class Values(unittest.TestCase):
         self.assertEqual(np.isnan(y).sum(), 15)
 
     def test_area(self):
-        m, _ = demo("PUND_A")
-        r = process(m, 2000, 60)
-        self.assertTrue(any("Area mismatch" in n for n in r.notes))
-        fixed = process(m, 2000, 60, Options(rescale_area=True))
-        self.assertAlmostEqual(fixed.params["TwoPr_uC_cm2"] / r.params["TwoPr_uC_cm2"], 1256.64 / 2000, places=4)
-        m.meta = {}
+        """The area and the thickness of the user replace those of the file in every value"""
+        for name in ("PUND_A", "DHM"):
+            m, r = demo(name)
+            twice, thick = process(m, 2 * 1256.64, 60), process(m, 1256.64, 120)
+            self.assertIn("with your electrode area, 2513.28 µm². The tester used 1256.64 µm²", " ".join(twice.notes))
+            for k in ("Pr_pos_uC_cm2", "Pr_neg_uC_cm2", "TwoPr_uC_cm2", "Jpeak_pos_A_cm2"):
+                self.assertAlmostEqual(twice.params[k], r.params[k] / 2, places=4)
+                self.assertAlmostEqual(thick.params[k], r.params[k], places=4)
+            for k in ("Ec_pos_MV_cm", "Ec_neg_MV_cm", "EJpeak_pos_MV_cm"):
+                self.assertAlmostEqual(twice.params[k], r.params[k], places=6)
+                self.assertAlmostEqual(thick.params[k], r.params[k] / 2, places=6)
+            self.assertFalse(any("your" in n for n in r.notes))
+        m, r = demo("CV")
+        self.assertAlmostEqual(process(m, 2 * 1256.64, 120).params["eps0"], r.params["eps0"], places=6)       # C·d/A
+        self.assertAlmostEqual(process(m, 1256.64, 120).params["eps0"], 2 * r.params["eps0"], places=6)
+        self.assertAlmostEqual(process(m, 1256.64, 120).params["Epeak_pos_MV_cm"], r.params["Epeak_pos_MV_cm"] / 2, places=6)
+        m, r = demo("FM")
+        np.testing.assert_allclose(process(m, 2 * 1256.64, 60).series["Pr+"], r.series["Pr+"] / 2)
+        m = demo("PUND_A")[0]
+        m.meta = {}                                                          # the area is not in the header: from P and I
         self.assertAlmostEqual(tester_area_um2(m)[0], 1256.64, delta=1)
 
     def test_wrong_pulse_order_is_reported(self):
@@ -249,9 +264,13 @@ class Values(unittest.TestCase):
         m, r = demo("DHM")
         self.assertEqual((m.kind, m.count, m.conditions), ("DHM", 2, "1 kHz, 36 V"))
         self.assertAlmostEqual(r.params["Ec_pos_MV_cm"], 4.4, delta=0.1)
-        for loop in (2, 3):
+        self.assertEqual((r.loop, dhm_loops(m)), ("AC", ["AC", "A", "C"]))
+        for loop, k in (("A", 1), ("C", 2)):                                 # as the tester saved them
             other = process(m, 1256.64, 60, Options(dhm_loop=loop))
+            self.assertEqual(other.loop, loop)
             self.assertAlmostEqual(other.params["TwoPr_uC_cm2"], r.params["TwoPr_uC_cm2"], delta=3)
+            np.testing.assert_allclose(other.P_pos, m.sets[k].P)
+        self.assertEqual(process(m, 1256.64, 60, Options(dhm_loop="CB")).loop, "AC")          # not in this file: the first one is shown
 
     def test_endurance(self):
         m, r = demo("FM")
@@ -278,6 +297,10 @@ class Colors(unittest.TestCase):
                     looks = curve_colors(colors, n, spread)
                     self.assertEqual(len(looks), n)
                     self.assertTrue(all(contrast_on_white(c) >= 1.06 for c, _ in looks), name)
+
+    def test_nature_colors(self):
+        self.assertEqual([c for c, _ in curve_colors(PALETTES["Nature (NPG)"], 10)],
+                         ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F", "#8491B4", "#91D1C2", "#DC0000", "#7E6148", "#B09C85"])
 
 
 class KineticsData(unittest.TestCase):
@@ -571,6 +594,25 @@ class Origin(unittest.TestCase):
             self.assertIn("Windows", fe_send.send({"name": "", "pages": [], "sheets": []})["error"])
 
 
+class LoopTwo(unittest.TestCase):
+    def test_either_voltage(self):
+        """Loop 2 of an aixACCT file: the voltage that fits its current"""
+        with tempfile.TemporaryDirectory() as d:
+            text = (DEMO / "DHM.dat").read_text(encoding="utf-8").splitlines()
+            for sign in (-1, 1):
+                out = []
+                for line in text:
+                    c = line.split("\t")
+                    if len(c) >= 9 and c[0][:1].isdigit() and sign < 0:
+                        c[5], c[6] = c[7], c[8]
+                    out.append("\t".join(c))
+                p = Path(d) / "a.dat"
+                p.write_text("\n".join(out), encoding="utf-8")
+                m = load_file(p)[0]
+                np.testing.assert_allclose(m.sets[1].V, sign * m.sets[0].V)
+                np.testing.assert_allclose(m.sets[2].V, -m.sets[0].V)
+
+
 class FatigueDHM(unittest.TestCase):
     """Custom test FM-DHM of the 4200A"""
     folder = DEMO / "fatigue"
@@ -599,14 +641,69 @@ class FatigueDHM(unittest.TestCase):
         table, *loops = load_file(self.folder / "FM-DHM.xlsx")
         s = process(load_file(self.folder / "summary.csv")[0], 1256.64, 10)
         r = process(table, 1256.64, 10)
-        for k in ("Pr+", "Pr-", "2Pr", "Psw", "Pnsw", "dPsw", "Jpk+"):
-            np.testing.assert_allclose(r.series[k], s.series[k], rtol=1e-4)
+        for a, b in (("Pr+", "PrS+"), ("Pr-", "PrS-"), ("Psw", "Psw"), ("Pnsw", "Pnsw"), ("dPsw", "dPsw"), ("Jpk+", "Jpk+")):
+            np.testing.assert_allclose(r.series[a], s.series[b], rtol=1e-4)
+        self.assertEqual((s.labels["Pr"], r.labels["Pr"]), ("Pr+ and Pr− (A and C joined)", "Pr+ and Pr− (loop A)"))
+        self.assertTrue(s.has("2PrCB") and s.has("PrS"))
+        self.assertFalse(r.has("2PrCB") or r.has("PrS"))
         self.assertEqual([m.conditions for m in loops][:2], ["0 cycles, 10 kHz, 5 V", "1 cycle, 10 kHz, 5 V"])
         self.assertEqual(len(loops), 5)
         full = process(load_file(self.folder / "dhm_000_0cyc.csv")[0], 1256.64, 10)
         few = process(loops[0], 1256.64, 10)
-        self.assertAlmostEqual(few.params["Pr_pos_uC_cm2"], full.params["Pr_pos_uC_cm2"], delta=0.3)
+        self.assertAlmostEqual(few.params["Pr_pos_uC_cm2"], full.params["Pr_pos_uC_cm2"], delta=0.5)      # loop A only, against A and C
         self.assertAlmostEqual(few.J_pos.max(), full.J_pos.max(), delta=0.2 * full.J_pos.max())      # current from the slope
+
+    def test_switched_charge_in_table_and_against_cycles(self):
+        import csv
+        from fe_core import parameters, save_summary_csv
+        s = process(load_file(self.folder / "summary.csv")[0], 1256.64, 10)
+        loops = [(m, process(m, 1256.64, 10)) for f in sorted(self.folder.glob("dhm_*.csv")) for m in load_file(f)]
+        np.testing.assert_allclose(s.series["2Pr C-B"], [r.params[SWITCHED[0]] for _, r in loops], rtol=1e-5)
+        self.assertEqual([k for k, *_ in parameters([r for _, r in loops])][2:4], ["TwoPr_uC_cm2", SWITCHED[0]])
+        self.assertNotIn(SWITCHED, parameters([None]))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.csv"
+            save_summary_csv([(m, 1256.64, 10, r, "") for m, r in loops], p)
+            with open(p, encoding="utf-8-sig", newline="") as f:
+                self.assertAlmostEqual(float(next(csv.DictReader(f))[SWITCHED[0]]), loops[0][1].params[SWITCHED[0]], 3)
+            q = Path(d) / "summary.csv"                                      # without the files of the loops
+            q.write_text((self.folder / "summary.csv").read_text(), encoding="utf-8")
+            self.assertNotIn("2Pr C-B", process(load_file(q)[0], 1256.64, 10).series)
+
+    def test_unused_rows_and_baselines(self):
+        from openpyxl import load_workbook
+        with tempfile.TemporaryDirectory() as d:
+            book = load_workbook(self.folder / "FM-DHM.xlsx")                # sizes larger than needed: the module leaves zeros
+            ws = book.worksheets[0]
+            n = ws.max_row
+            for c in range(2, 11):
+                for row in range(7, 41):
+                    ws.cell(row, c, 0)
+            for c in range(11, 14):
+                for row in range(n + 1, n + 401):
+                    ws.cell(row, c, 0)
+            book.save(Path(d) / "a.xlsx")
+            for a, b in zip(load_file(self.folder / "FM-DHM.xlsx"), load_file(Path(d) / "a.xlsx"), strict=True):
+                self.assertEqual(a.label[6:], b.label[1:])
+                for x, y in zip((*a.columns.values(), *(s.P for s in a.sets)), (*b.columns.values(), *(s.P for s in b.sets)), strict=True):
+                    np.testing.assert_array_equal(x, y)
+            # BaseCorr 2: rows a, b, c hold the current at 0 V before each loop. Here an offset of 3 µA is added to all of them
+            out, off = [], 3e-6
+            for line in (self.folder / "dhm_001_1cyc.csv").read_text().splitlines()[1:]:
+                k, i, t, v, i1, v2, i2 = line.split(",")
+                if int(i) % 2000 == 0:
+                    out += [f"{k.lower()},{j},{float(t) - (400 - j) * 5e-8:.10g},0,0,0,{off}" for j in range(400)]
+                out.append(f"{k},{i},{t},{v},{i1},{v2},{float(i2) + off:.8g}")
+            p = Path(d) / "dhm_001_1cyc.csv"
+            p.write_text("loop,index,time_s,V_drive,I_drive_A,V_sense,I_sense_A\n" + "\n".join(out))
+            m, = load_file(p)
+            plain, = load_file(self.folder / "dhm_001_1cyc.csv")
+            self.assertEqual([len(s.t) for s in m.sets], [2000] * 3)
+            self.assertAlmostEqual(float(m.meta["Charge C-B [C]"]), float(plain.meta["Charge C-B [C]"]), delta=1e-14)
+            a, b = process(m, 1256.64, 10), process(plain, 1256.64, 10)      # the offset is part of the mean current, which is subtracted
+            for k in ("Pr_pos_uC_cm2", "Pr_neg_uC_cm2", "Ec_pos_MV_cm", "Ec_neg_MV_cm", "TwoPr_uC_cm2"):
+                self.assertAlmostEqual(a.params[k], b.params[k], places=3)
+            self.assertIn("A mean current of −4.34 µA was subtracted", " ".join(a.notes))
 
     def test_file_alone_and_damaged(self):
         text = (self.folder / "dhm_001_1cyc.csv").read_text()
@@ -622,6 +719,86 @@ class FatigueDHM(unittest.TestCase):
             self.assertRaisesRegex(DataError, "Values are missing in loop A", load_file, p)
             p.write_text("\n".join([lines[0], *(x for x in text.splitlines()[1:] if x[0] != "A")]))
             self.assertRaisesRegex(DataError, "Loop A is missing", load_file, p)
+
+
+class Loops(unittest.TestCase):
+    """One closed loop from the loops A and C, centred as on the TF3000"""
+    def test_joined_loop(self):
+        from fe_core import PulseSet, join_loops
+        n, area = 2000, 1e-5
+        t = np.arange(n) * 1e-4 / n
+        V = 5 * np.interp(t / 1e-4, [0, .25, .75, 1], [0, 1, -1, 0])
+        rng = np.random.default_rng(1)
+
+        def film(v, start):                                                  # charge of the film in C, no leakage
+            return made_up._film(rng, t, v, start, pr=20) * area / made_up.CM2
+        A, C = film(V, -.9), film(-V, .9)
+        leak = np.where(V > 0, 1, .4) * V ** 3 * 1e-9
+        plain, off0 = join_loops({"A": PulseSet(t, V, A, 0 * t), "C": PulseSet(t, -V, C, 0 * t)}, area)
+        leaky, off = join_loops({"A": PulseSet(t, V, A + leak + 2e-6, 0 * t), "C": PulseSet(t, -V, C - np.where(V < 0, 1, .4) * V ** 3 * 1e-9 + 2e-6, 0 * t)}, area)
+        for curves in (plain, leaky):
+            time, v, i, P = curves["AC"]
+            self.assertAlmostEqual(P[v.argmax()], -P[v.argmin()], places=6)              # centred between the two tips
+            self.assertAlmostEqual(P[0], P[-1], delta=0.1)                               # closed
+            self.assertAlmostEqual(i.mean(), 0, places=12)
+            self.assertTrue(np.all(np.diff(time) > 0))
+            a, c = curves["A"], curves["C"]
+            self.assertAlmostEqual(a[3][a[1].argmax()], P[v.argmax()], places=6)         # the same state of the film, the same P
+            self.assertAlmostEqual(c[3][c[1].argmin()], P[v.argmin()], places=6)
+        self.assertAlmostEqual(off0, 0, delta=2e-8)
+        self.assertAlmostEqual(off - off0, 2e-6 + (leak[: n // 2].mean() + leak[n // 2:].mean()) / 2, delta=1e-9)
+        P, v = plain["AC"][3], plain["AC"][1]
+        self.assertAlmostEqual((P[n // 2] - P[0]) / 2, 20, delta=0.3)                    # Pr of the made-up film
+
+    def test_one_loop_is_centred_between_its_tips(self):
+        m = load_file(DEMO / "Keithley_DHM.xlsx")[0]
+        self.assertEqual((m.instrument, dhm_loops(m)), ("k4200", []))
+        r = process(m, 1256.64, 10)
+        E, P = np.r_[r.E_pos, r.E_neg], np.r_[r.P_pos, r.P_neg]
+        self.assertAlmostEqual(P[E.argmax()], -P[E.argmin()], places=6)
+        self.assertAlmostEqual(r.params["Pr_pos_uC_cm2"], 19, delta=0.5)
+
+    def test_switching_part(self):
+        """C − B: 2Pr without the leakage that both loops share"""
+        for k, f in enumerate(sorted((DEMO / "fatigue").glob("dhm_*.csv"))):
+            m, = load_file(f)
+            self.assertEqual(dhm_loops(m), ["AC", "A", "B", "C", "CB"])
+            r = process(m, 1256.64, 10, Options(dhm_loop="CB"))
+            self.assertEqual(r.loop, "CB")
+            self.assertAlmostEqual(r.params["TwoPr_uC_cm2"], 1.98 * (20 - 1.5 * k), delta=0.6)
+            self.assertAlmostEqual(r.params["TwoPr_uC_cm2"], r.params[SWITCHED[0]], places=3)
+            self.assertTrue(np.isnan(r.params["Pr_pos_uC_cm2"]))
+            self.assertAlmostEqual(r.params["Ec_neg_MV_cm"], -1.35, delta=0.03)
+
+
+class Capacitance(unittest.TestCase):
+    """C–V sweeps of the capacitance unit of a Keithley 4200A. No real file was at hand: the names are those of its manual"""
+    def test_all_pairs_of_values(self):
+        import fe_keithley as kd
+        V = np.r_[np.linspace(0, 3, 31), np.linspace(2.9, -3, 60)]
+        C, tan, w = 30e-12 * (1 + .1 * np.cos(V)), .01 + .002 * V ** 2, 2 * np.pi * 1e5
+        series = C * (1 + tan ** 2)
+        layouts = {"Cp_GB,Gp_GB,DCV_GB,F_GB": (C, w * C * tan, V, 1e5), "Cp_AB,D_AB,DCV_AB,F_AB": (C, tan, V, 1e5),
+                   "Cs_AB,Rs_AB,DCV_AB,F_AB": (series, tan / (w * series), V, 1e5), "Cs_AB,D_AB,DCV_AB,F_AB": (series, tan, V, 1e5)}
+        with tempfile.TemporaryDirectory() as d:
+            for names, columns in layouts.items():
+                M = np.column_stack([np.broadcast_to(np.asarray(c, float), V.shape) for c in columns])
+                p = Path(d) / "a.csv"
+                p.write_text("\n".join([names, *(",".join(f"{x:.12g}" for x in r) for r in M)]))
+                m, = kd.load(p)
+                r = process(m, 1256.64, 10)
+                self.assertEqual((m.kind, m.instrument, m.conditions), ("CV", "k4200", "100 kHz, 3 V"))
+                np.testing.assert_allclose(r.series["tan"], tan, rtol=1e-6)
+                np.testing.assert_allclose(r.series["C"], columns[0] * 1e12, rtol=1e-6)
+                self.assertEqual(any("series capacitance" in n for n in [*m.notes, *r.notes]), "Cs" in names)
+
+    def test_workbook(self):
+        m, = load_file(DEMO / "Keithley_CV.xlsx")
+        r = process(m, 1256.64, 10)
+        self.assertEqual((m.kind, m.instrument, m.conditions), ("CV", "k4200", "100 kHz, 3 V, small signal 30 mV"))
+        self.assertAlmostEqual(r.params["eps0"], 27.2, delta=0.3)
+        self.assertAlmostEqual(r.params["tan0"], 0.0084, delta=0.0003)
+        self.assertAlmostEqual(r.params["Epeak_pos_MV_cm"], 1.1, delta=0.1)
 
 
 class DirectCurrent(unittest.TestCase):
@@ -832,6 +1009,279 @@ class Program(unittest.TestCase):
     def test_open_draw_and_export(self):
         import app
         app.self_test(DEMO)
+
+
+class Languages(unittest.TestCase):
+    """languages.csv: all texts of the window in every language"""
+    def tearDown(self):
+        import fe_lang
+        fe_lang.use("en")
+
+    @staticmethod
+    def shown():
+        """(file, line, text) of what the program can show: the arguments of T(), DataError(), notes.append() ... The parts that change are 7"""
+        import ast
+
+        def text(node):
+            if isinstance(node, ast.Constant):
+                return node.value if isinstance(node.value, str) else None
+            if isinstance(node, ast.JoinedStr):
+                return "".join(v.value if isinstance(v, ast.Constant) else "FerroView" if getattr(v.value, "id", "") == "APP" else "7" for v in node.values)
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and (text(node.left) or text(node.right)):
+                return (text(node.left) or "7") + (text(node.right) or "7")
+
+        def all_texts(node):
+            for part in (node.body, node.orelse) if isinstance(node, ast.IfExp) else node.values if isinstance(node, ast.BoolOp) else ():
+                yield from all_texts(part)
+            if t := text(node):
+                yield t
+        for path in sorted(ROOT.glob("*.py")):
+            for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(n, ast.Call):
+                    name, of = getattr(n.func, "attr", getattr(n.func, "id", "")), getattr(getattr(n.func, "value", None), "id", "")
+                    if name in ("T", "DataError") or (of, name) == ("notes", "append") or path.name == "app.py" and (
+                            name in ("say", "update_box") or name == "add" and getattr(n.args[0], "id", "") == "m"):
+                        for t in (t for a in n.args for t in all_texts(a)):
+                            if re.search("[A-Za-z]{2}", t) and t != "PUND" and (name != "add" or " " in t):
+                                yield path.name, n.lineno, t
+
+    def test_every_text_has_a_translation(self):
+        import csv
+        import fe_lang
+        with open(fe_lang.FILE, encoding="utf-8-sig", newline="") as f:
+            head, *rows = csv.reader(f)
+        self.assertEqual(head[:2], ["en English", "zh 中文"])
+        self.assertEqual(len(rows), len({r[0] for r in rows}))
+        shown = list(self.shown())
+        self.assertGreater(len(shown), 400)
+        for k, code in enumerate(list(fe_lang.languages())[1:], 1):
+            for r in rows:
+                self.assertTrue(r[k].strip(), r[0])
+                self.assertEqual(set(re.findall(r"\{\d\}", r[0])), set(re.findall(r"\{\d\}", r[k])), r[0])
+            fe_lang.use(code)
+            self.assertEqual([x for x in shown if fe_lang._find(x[2]) is None], [], "add these texts to languages.csv")
+
+    def test_parts_that_change(self):
+        from fe_lang import T, use
+        use("zh")
+        self.assertEqual(T("Saved 3 files in D:/a. b"), "已在 D:/a. b 中保存 3 个文件")
+        self.assertEqual(T("&File"), "文件(&F)")
+        self.assertEqual(T("&Waveform…"), "波形(&W)…")
+        self.assertEqual(T("11 files. 2 saved pulses found: Read 1, Read 2."), "11 个文件。找到 2 个已保存的脉冲：Read 1, Read 2。")
+        self.assertEqual(T("No DHM file of the TF3000 is open.\n\nOpen one with “Open files…”, or drop it here.").split("\n")[0], "没有打开的 DHM 文件（TF3000）。")
+        self.assertEqual(T("No DHM file is open.\n\nOpen one with “Open files…”, or drop it here.").split("\n")[0], "没有打开的 DHM 文件。")
+        self.assertEqual(T("A text that nobody knows"), "A text that nobody knows")
+        use("en")
+        self.assertEqual(T("&File"), "&File")
+
+    def test_the_installer_offers_the_same_languages(self):
+        import fe_lang
+        setup = (ROOT / "FerroView.iss").read_text(encoding="utf-8-sig")
+        offered = dict(re.findall(r'^Name: "(\w+)"; MessagesFile: "([^"]+)"', setup, re.MULTILINE))
+        self.assertEqual(list(offered), list(fe_lang.languages()))
+        for code, file in offered.items():
+            self.assertTrue(file.startswith("compiler:") or (ROOT / file.replace("\\", "/")).is_file(), file)
+            for text in ("SelectLanguageLabel", "StillInstalled"):
+                self.assertRegex(setup, rf"(?m)^{code}\.{text}=\S")
+
+
+class Window(unittest.TestCase):
+    """Tabs, lists and messages of the main window"""
+    def setUp(self):
+        import app
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.a, self.qt = app, app.QApplication.instance() or app.QApplication([])
+
+    def window(self, *names):
+        from PySide6.QtCore import QSettings
+        self.settings = QSettings(str(Path(self.dir.name) / "settings.ini"), QSettings.IniFormat)
+        self.settings.setValue("language", "en")
+        w = self.a.Main(self.settings)
+        self.addCleanup(w.close)
+        self.open(w, *names)
+        return w
+
+    def open(self, w, *names):
+        w.add_files([DEMO / n for n in names], remember=False)
+        for e in w.entries:
+            e.thick = e.thick or 10                                          # the files of the FM-DHM test do not know it
+        w.recalculate()
+        self.qt.processEvents()
+
+    @staticmethod
+    def items(box):
+        return [box.itemData(i) for i in range(box.count())]
+
+    def test_tabs(self):
+        """A new file opens its own tab. After that only the user changes the tab"""
+        w = self.window("DHM.dat")
+        self.assertEqual(w.tabs.place, ("DHM", "tf"))
+        for name, place in (("Keithley_DHM.xlsx", ("DHM", "k4200")), ("PUND_A.dat", ("PUND", "tf")), ("Keithley_PUND.xlsx", ("PUND", "k4200")),
+                            ("FM.dat", ("FM", "tf")), ("fatigue/summary.csv", ("FM", "k4200")), ("CV.dat", ("CV", "tf")), ("Keithley_CV.xlsx", ("CV", "k4200")),
+                            ("IV_2636.txt", ("IV", "k2636")), ("IV_4200A.xlsx", ("IV", "k4200")), ("Processed_kinetics.xlsx", ("KIN", "fit"))):
+            self.open(w, name)
+            self.assertEqual(w.tabs.place, place, name)
+            self.assertEqual({e.table.path.name for e in w.here()}, {Path(name).name}, name)       # the list shows the files of this tab only
+        w.tabs.go("all")
+        self.assertEqual(len(w.here()), len(w.entries))
+        for row in range(len(w.entries)):
+            w.files.selectRow(row)
+            self.qt.processEvents()
+            self.assertEqual(w.tabs.place, ("all", ""))
+        for main, n in (("DHM", 3), ("PUND", 2), ("FM", 2), ("CV", 2), ("IV", 2)):
+            w.tabs.go(main, "cmp")
+            self.assertEqual(len(w.shown()), n, main)
+            self.assertEqual(sum(not w.files.isRowHidden(i) for i in range(w.files.rowCount())), n)
+        self.open(w, "Keithley_DHM.xlsx")                                    # opened a second time: nothing jumps away from the file
+        self.assertEqual(w.tabs.place, ("DHM", "k4200"))
+
+    def test_lists_offer_only_what_the_files_have(self):
+        w = self.window("DHM.dat", "Keithley_DHM.xlsx", "fatigue/dhm_001_1cyc.csv", "PUND_A.dat", "FM.dat", "fatigue/summary.csv", "Keithley_Endurance.txt")
+        w.tabs.go("DHM", "tf")
+        self.assertEqual(self.items(w.loop_box), ["AC", "A", "C"])
+        w.tabs.go("DHM", "k4200")
+        w.files.selectRow(next(i for i, e in enumerate(w.entries) if "1cyc" in e.label))
+        self.assertEqual(self.items(w.loop_box), ["AC", "A", "B", "C", "CB"])
+        w.choose(w.loop_box, "CB")
+        self.assertEqual(w.current().result.loop, "CB")
+        w.files.selectRow(next(i for i, e in enumerate(w.entries) if e.label == "Keithley_DHM"))
+        self.assertTrue(w.loop_box.isHidden())                               # an ordinary DHM file has only one loop
+        self.assertEqual(self.items(w.show_box), ["split", "both", "P", "J", "time"])
+        w.tabs.go("PUND", "tf")
+        self.assertTrue(w.loop_box.isHidden())
+        self.assertFalse(w.pund_box.isHidden())
+        self.assertEqual(self.items(w.show_box), ["split", "both", "P", "J"])
+        w.tabs.go("FM", "tf")
+        self.assertTrue(w.pund_box.isHidden())
+        names = [w.fm_show.itemText(i) for i in range(w.fm_show.count())]
+        self.assertFalse([n for n in names if "joined" in n or "C − B" in n or "summary" in n], names)
+        self.assertIn("Shift", self.items(w.fm_show))
+        w.tabs.go("FM", "k4200")
+        w.files.selectRow(next(i for i, e in enumerate(w.entries) if e.label == "Keithley_Endurance"))
+        self.assertEqual(self.items(w.fm_show), ["Pr", "2Pr", "Psw", "dPsw"])           # the PUND endurance test measures no Ec
+        self.assertEqual(w.fm_show.currentData(), "dPsw")
+        w.files.selectRow(next(i for i, e in enumerate(w.entries) if e.label == "fatigue_summary"))
+        names = [w.fm_show.itemText(i) for i in range(w.fm_show.count())]
+        for n in ("Pr+ and Pr− (A and C joined)", "2Pr (C − B)", "Pr+ and Pr− (from summary.csv)"):
+            self.assertIn(n, names)
+        w.tabs.go("FM", "cmp")
+        self.assertEqual(self.items(w.fm_show), ["split", "Pr", "2Pr", "Ec"])           # files of different tests together
+        np.testing.assert_allclose(next(e for e in w.entries if e.label == "FM").result.cycles[0], 0.1)
+
+    def test_area_and_thickness(self):
+        w = self.window("DHM.dat", "Keithley_DHM.xlsx")
+        w.tabs.go("DHM", "tf")
+        before = w.entries[0].result.params["TwoPr_uC_cm2"]
+        w.area.setText("2513.28")
+        w.thick.setText("120")
+        w.apply_geometry(True)
+        self.assertAlmostEqual(w.entries[0].result.params["TwoPr_uC_cm2"], before / 2, places=3)
+        self.assertEqual((w.entries[2].area, w.entries[2].thick), (1256.64, 10))        # not in the list of this tab
+        w.use_file_values()
+        self.assertAlmostEqual(w.entries[0].result.params["TwoPr_uC_cm2"], before, places=6)
+
+    def test_kinetics_from_data_to_compare(self):
+        import fe_fit as ff
+        w = self.window(*(f"kinetics/{p.name}" for p in sorted((DEMO / "kinetics").glob("*.txt"))))
+        self.assertEqual(w.tabs.place, ("KIN", "data"))
+        w.tabs.go("KIN", "fit")
+        curve, = w.here()                                                    # comes from the sub-tab Data by itself
+        self.assertIs(curve.source, w.entries[0])
+        w.fit_buttons["NLS"].click()
+        want = curve.result.fit("NLS")
+        p = Path(self.dir.name) / "a.txt"
+        ff.save_fitted(curve.result, curve.label, "NLS", p)
+        self.open(w, p)
+        self.assertEqual(w.tabs.place, ("KIN", "cmp"))
+        saved, = w.here()
+        got = saved.result.fit(ff.OWN)
+        self.assertAlmostEqual(got.r2, want.r2, places=6)
+        self.assertAlmostEqual(got.p["z"], want.p["z"], places=5)
+        np.testing.assert_allclose(saved.result.y, curve.result.y, rtol=1e-6)
+        marks = {(x.get_marker(), x.get_linestyle()) for x in w.visible_plot().fig.axes[0].get_lines() if len(x.get_xdata()) > 2}
+        self.assertEqual(marks, {("o", "None"), ("None", "-")})              # data: symbols, fit: solid line
+
+    def test_languages(self):
+        """Every note and list in Chinese, and the change of the language keeps files, choices and the tab"""
+        import fe_lang
+        self.addCleanup(self.a.use_language, "en")
+        w = self.window()
+        w.set_language("zh")
+        w = self.qt.fv_window
+        self.addCleanup(w.close)
+        self.assertEqual(self.settings.value("language"), "zh")
+        self.open(w, *(p.relative_to(DEMO) for p in made_up.files(DEMO)))
+        for main, _, subs in self.a.TABS:
+            for sub, _ in subs or [("", "")]:
+                w.tabs.go(main, sub)
+                for e in w.here():
+                    w.files.selectRow(w.entries.index(e))
+        names = re.compile(r"Keithley [\w-]+|(Pr. \(summary\.csv\)|Prrel.|Eshift|Wloss)\n\(.*\)")     # symbols are the same in every language
+        self.assertEqual([x for x in fe_lang.missing if re.search("[a-z]{4,}", x) and not names.fullmatch(x)], [])
+        self.assertEqual(w.b_export.text(), "导出…")
+        self.assertIn("回线", w.loop_label.text())
+        w.tabs.go("FM", "k4200")
+        w.files.selectRow(next(i for i, e in enumerate(w.entries) if e.label == "fatigue_summary"))
+        w.choose(w.fm_show, "2PrCB")
+        w.order.setCurrentIndex(w.order.findData("NDPU"))
+        n, cur, title = len(w.entries), w.current(), w.visible_plot().fig.axes[0].get_ylabel()
+        w.set_language("en")
+        w = self.qt.fv_window
+        self.addCleanup(w.close)
+        self.assertEqual((w.b_export.text(), len(w.entries), w.tabs.place, w.current().label), ("Export…", n, ("FM", "k4200"), cur.label))
+        self.assertEqual((w.fm_show.currentData(), w.order.currentData()), ("2PrCB", "NDPU"))
+        self.assertEqual(w.visible_plot().fig.axes[0].get_ylabel(), title)             # plots are English in every language
+
+    def test_message_about_a_new_version(self):
+        import json
+        from PySide6.QtCore import QByteArray
+        from PySide6.QtNetwork import QNetworkReply
+
+        class Reply:
+            def __init__(self, tag=None):
+                self.tag = tag
+
+            def error(self):
+                return QNetworkReply.NoError if self.tag else QNetworkReply.HostNotFoundError
+
+            def errorString(self):
+                return "offline"
+
+            def readAll(self):
+                return QByteArray(json.dumps([{"tag_name": self.tag, "draft": False, "assets": [{"name": "Setup.exe"}]}]).encode())
+
+            def deleteLater(self):
+                pass
+        w, seen = self.window(), []
+        w.new_version = lambda tag, url: seen.append((tag, url))
+        w.update_box = lambda *a: seen.append(a)
+        w.updates_checked(Reply(), None, [])                                 # offline: no message, and it tries again the next time
+        self.assertEqual((seen, self.settings.value("updates/last", "")), ([], ""))
+        w.updates_checked(Reply("v" + self.a.VERSION), None, [])             # nothing new: no message
+        self.assertEqual(seen, [])
+        w.updates_checked(Reply("v99.0"), None, [])
+        self.assertEqual(seen, [("v99.0", f"{self.a.SOURCE}/releases/tag/v99.0")])
+        self.settings.setValue("updates/skip", "v99.0")
+        w.updates_checked(Reply("v99.0"), None, [])                          # skipped by the user
+        self.assertEqual(len(seen), 1)
+        w.updates_checked(Reply("v99.1"), None, [])
+        self.assertEqual(len(seen), 2)
+        asked = []
+        w.show()
+        w.check_updates = lambda quiet=False: asked.append(quiet)
+        timer, self.a.QTimer.singleShot = self.a.QTimer.singleShot, lambda ms, fn: fn()
+        try:
+            w.check_at_start()                                               # today it has already asked
+            self.assertEqual(asked, [])
+            self.settings.setValue("updates/last", "2026-01-01")
+            w.check_at_start()
+            self.assertEqual(asked, [True])
+            w.a_auto.setChecked(False)
+            w.check_at_start()
+            self.assertEqual(asked, [True])
+        finally:
+            self.a.QTimer.singleShot = timer
 
 
 if __name__ == "__main__":

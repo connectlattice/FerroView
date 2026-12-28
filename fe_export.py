@@ -10,13 +10,13 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from PIL import Image
 
 import fe_plots as pp
-from fe_core import CV_QUANTITIES, ENDURANCE, pulse_train, pulse_vs_time
+from fe_core import CV_QUANTITIES, ENDURANCE, curve_name, pulse_train, pulse_vs_time
 
 
 # --------------------------------------------------------------------------
 # Plotted data for Origin
 # --------------------------------------------------------------------------
-def origin_tables(items, order="PUND", width_s=None, delay_s=None, loop=1):
+def origin_tables(items, order="PUND", width_s=None, delay_s=None):
     """[(sheet name, [(long name, unit, comment, values), ...]), ...]
 
     items: [(legend text, Measurement, Result), ...]. The numbers and units are those of
@@ -46,25 +46,23 @@ def origin_tables(items, order="PUND", width_s=None, delay_s=None, loop=1):
                 for x, (t, y) in zip(pair, curves):
                     trains[sheet] += [("Time", ut, f"{name} {x}", t * ft), ("I", uy, f"{name} {x}", y * fy)]
         else:
-            s = m.sets[min(loop, len(m.sets)) - 1]
-            t, v = pulse_vs_time(s, "V")
-            _, i = pulse_vs_time(s, "I")
-            _, p = pulse_vs_time(s, "P")
+            t, v = pulse_vs_time(r, "V")
+            _, i = pulse_vs_time(r, "I")
+            _, p = pulse_vs_time(r, "P")
             ft, ut = pp._time_unit(t[-1])
             fy, uy = pp._current_unit(i)
-            fq, uq = pp.charge_unit(p) if m.charge else (1, "µC/cm²")
-            trains["DHM_vs_Time"] += [("Time", ut, name, t * ft), ("V", "V", name, v), ("I", uy, name, i * fy),
-                                      ("Q" if m.charge else "P", uq, name, p * fq)]
+            trains["DHM_vs_Time"] += [("Time", ut, name, t * ft), ("V", "V", name, v), ("I", uy, name, i * fy), ("P", "µC/cm²", name, p)]
     return [("P-E", pe), ("J-E", je)] + [(k, v) for k, v in trains.items() if v]
 
 
 def endurance_table(items):
-    """Columns for the sheet "Endurance": cycles and every quantity. items: [(legend text, Endurance), ...]"""
+    """Columns for the sheet "FM-Endurance": cycles (0 cycles as 0.1, as in the plot) and every quantity. items: [(legend text, Endurance), ...]"""
     out = []
     for name, r in items:
-        out.append(("Cycles", "", name, r.cycles))
-        for _, _, _, unit, curves, _ in ENDURANCE:
-            out += [(c, unit, name, r.series[c]) for c in curves if c in r.series]
+        out.append(("Cycles", "", name, r.shown_cycles))
+        for q, _, _, unit, curves, _ in ENDURANCE:
+            text = name + (r.labels[q].partition(" (")[2].join((", ", "")).rstrip(")") if q in r.labels else "")
+            out += [(curve_name(c).replace("−", "-") if c.startswith(("PrS", "2Pr C")) else c, unit, text, r.series[c]) for c in curves if c in r.series]
     return out
 
 

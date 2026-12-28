@@ -71,6 +71,21 @@ def _role(cell):
     return None
 
 
+def _instrument(path, rows):
+    """"Keithley 2636", "Keithley 4200A" or "" if the file does not tell"""
+    if path.suffix.lower() in ks.EXCEL:
+        try:
+            names = [n.strip().lower() for n in ks.KeithleyFile(path).all_names]
+        except DataError:
+            names = []
+        if "settings" in names or "calc" in names:                      # Clarius adds these two sheets
+            return "Keithley 4200A"
+    top = " ".join(str(c) for r in rows[:30] for c in r)
+    if re.search(r"IV data:.*Testing time|2636|nvbuffer|\bsmu[ab]", top, re.I):
+        return "Keithley 2636"
+    return "Keithley 4200A" if re.search(r"4200|clarius|\b(?:Anode|Cathode|Drain|Gate|Source|Bulk)[VI]\b", top) else ""
+
+
 def _tables(path):
     """(sheet name, rows) one after the other"""
     if path.suffix.lower() in ks.EXCEL:
@@ -187,7 +202,8 @@ def load(path, strict=True):
         if sheet.lower() in ("settings", "calc"):
             continue
         for V, I, run in _sweeps(sheet, rows, strict):
-            m = Measurement(path, 1, 1, "IV", [(V, I)], {**({"Sheet": sheet} if sheet else {}), "Points": str(len(V))})
+            name = found[0].meta.get("Instrument", "") if found else _instrument(path, rows)
+            m = Measurement(path, 1, 1, "IV", [(V, I)], {**({"Instrument": name} if name else {}), **({"Sheet": sheet} if sheet else {}), "Points": str(len(V))})
             m.tag = "_".join(x for x in (sheet, run) if x)
             found.append(m)
         if not found and strict and k >= 1:                             # a workbook with something else

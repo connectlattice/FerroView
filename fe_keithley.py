@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
-"""DHM, PUND and endurance files of the Keithley 4200A, as Excel or text.
+"""DHM, PUND, endurance and C-V files of the Keithley 4200A, as Excel or text.
 
     doubleSweepSeg   one voltage loop         Vforce, Imeas, Time
     pundTest         P, U, N, D pulses        V, I, t, and the charges P, U, N, D, Psw, Qsw in the first row
     pundEndurance    charges against cycles   iteration, P, Pa, U, Ua, N, Na, D, Da, Psw, Qsw
                      the same after MATLAB    Cycles, P_C, Pa_C ... Psw_export_C, Qsw_export_C, ElectrodeArea_um2
     any PMU test     loop or P, U, N, D       VMeasCh1, IMeasCh2, TimeOutput
+    any CVU sweep    capacitance              DCV_GB, Cp_GB, Gp_GB, F_GB (or Cp and D, Cs and Rs, Cs and D; other letters for the terminals)
 
 These files hold no polarization, area or thickness. The charge is the integral of the current; it is divided by the
 electrode area in fe_core.process(). Whether a file is DHM or PUND is seen from its voltage, not from its name.
@@ -31,6 +32,9 @@ NAMES = {"time": r"(?:time(?:output|stamp)?|t)(s|sec|seconds|ms|us|ns)?",
 CHARGES = ("p", "pa", "u", "ua", "n", "na", "d", "da", "psw", "qsw")
 CYCLES = {"cycles": "iteration", "pswexportc": "psw", "qswexportc": "qsw", "electrodeareaum2": "area"}
 CYCLES |= {k: k for k in ("iteration", *CHARGES)} | {k + "c": k for k in CHARGES}      # other names of these columns
+# column names of the capacitance unit, without the two letters of the terminals at the end
+CV = {"V": r"dc?v(?:olts?|oltage)?|dcbias|vbias|vdc|bias", "C": r"c[ps]", "G": r"gp?", "D": r"d|tand|tandelta|dissipation(?:factor)?", "R": r"rs",
+      "F": r"f|freq(?:uency)?"}
 SHOWN = dict(zip(CHARGES, ("P", "Pa", "U", "Ua", "N", "Na", "D", "Da", "Psw", "Qsw")))
 OTHER = ("This Keithley file has voltage, current and time, but the voltage is neither one loop (DHM) nor the four pulses "
          "+ + − − (PUND). For switching kinetics use the menu Kinetics.")
@@ -57,9 +61,25 @@ def _role(name):
     return "", 1.0
 
 
+def _cv_columns(cells):
+    """{"V": column, "C": ..., "G" or "D" or "R": ..., "F": ...} of a C-V sweep. "model" is "p" or "s", parallel or series"""
+    out = {}
+    for i, c in enumerate(cells):
+        k = _key(re.sub(r"[\[(].*", "", str(c)))
+        for role, pattern in CV.items():
+            if role not in out and re.fullmatch(rf"(?:{pattern})(?:[a-z]{{2}})?", k):
+                out[role] = i
+                if role == "C":
+                    out["model"] = k[1]
+                break
+    return out if {"V", "C"} <= set(out) else {}
+
+
 def _kind_of_header(cells):
-    """"cycles", "wave" or "" """
+    """"cycles", "cv", "wave" or "" """
     keys = [_key(c) for c in cells]
+    if _cv_columns(cells):
+        return "cv"
     if {"iteration", "p", "u", "n", "d"} <= {CYCLES.get(k) for k in keys}:
         return "cycles"
     roles = [_role(c)[0] for c in cells]
@@ -135,7 +155,7 @@ def _numbers(table):
 
 
 def load(path, strict=True):
-    """All DHM, PUND and endurance measurements of a Keithley file. None if it is another kind of file.
+    """All DHM, PUND, endurance and C-V measurements of a Keithley file. None if it is another kind of file.
 
     strict=False: also None for PMU data with another waveform, for example switching kinetics."""
     path = Path(path)
@@ -146,8 +166,11 @@ def load(path, strict=True):
     for table in _tables(path):
         seen += 1
         try:
-            if _kind_of_header(table.head) == "cycles":
+            kind = _kind_of_header(table.head)
+            if kind == "cycles":
                 found.append(_endurance(path, table))
+            elif kind == "cv":
+                found.append(_capacitance(path, table))
             elif (m := _wave(path, table)) is not None:
                 found.append(m)
             else:
@@ -172,7 +195,7 @@ def load(path, strict=True):
 
 
 def is_measurement(path):
-    """Is this a DHM, PUND or endurance file of a Keithley?"""
+    """Is this a DHM, PUND, endurance or C-V file of a Keithley?"""
     try:
         return bool(load(path, strict=False))
     except (DataError, OSError):
@@ -210,6 +233,52 @@ def _endurance(path, table):
         meta["Area [um2]"] = f"{col['area'][0]:.10g}"
     columns = {"Cycles": n} | {f"{SHOWN[k]} [C]": col[k] for k in CHARGES if k in col}
     return Measurement(path, 1, 1, "FM", [], meta, notes, columns, charge=True)
+
+
+# --------------------------------------------------------------------------
+# C-V
+# --------------------------------------------------------------------------
+def _small_signal(info):
+    """Amplitude of the AC signal in V from the settings of the test, or None"""
+    for name, value in info.items():
+        k = _key(name)
+        if re.search(r"^ac(?!q)|acv|acdrive|smallsignalampl|ssampl", k) and np.isfinite(v := _num(re.sub(r"[^\d.eE+-]", "", str(value)))) and v > 0:
+            return v / 1000 if "mv" in k or "mv" in str(value).lower() or v >= 5 else v        # the unit gives 10 mV to 1 V
+    return None
+
+
+def _capacitance(path, table):
+    """A sweep of the DC voltage. tan δ is calculated from the second value that the unit measured"""
+    M, col = _numbers(table), _cv_columns(table.head)
+    get = {k: M[:, i] for k, i in col.items() if k != "model"}
+    ok = np.isfinite(get["V"]) & np.isfinite(get["C"])
+    get = {k: v[ok] for k, v in get.items()}
+    V, C, notes = get["V"], get["C"], []
+    if V.size < 5:
+        raise DataError("The C–V table has fewer than five points.")
+    if not np.ptp(V):
+        raise DataError("The voltage of this capacitance measurement does not change, so it is no C–V sweep.")
+    unit = re.search(r"[\[(]\s*(\w+)\s*[\])]", str(table.head[col["C"]]).replace("µ", "u"))
+    C = C * {"pf": 1e-12, "nf": 1e-9, "uf": 1e-6, "ff": 1e-15}.get(unit[1].lower() if unit else "", 1.0)
+    f, columns = get.get("F"), {"Bias [V]": V, "C [F]": C}
+    w = 2 * np.pi * f if f is not None else None
+    if "D" in get:
+        columns["tan(delta) [1]"] = get["D"]
+    elif w is not None and ("G" in get and col["model"] == "p" or "R" in get and col["model"] == "s"):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            columns["tan(delta) [1]"] = get["G"] / (w * C) if col["model"] == "p" else w * C * get["R"]
+        notes.append("tan δ was calculated from " + ("Gp/(2πf·Cp)." if col["model"] == "p" else "2πf·Cs·Rs."))
+    if col["model"] == "s":
+        notes.append("This file holds the series capacitance Cs. For a leaky film the parallel capacitance Cp is the better choice.")
+    meta = _meta(table)
+    if f is not None and np.isfinite(f).any():
+        meta["SsFrequency [Hz]"] = f"{np.nanmedian(f):.6g}"
+        if np.nanmax(f) > 1.001 * np.nanmin(f):
+            notes.append("The frequency changes in this sweep. Only its median is shown.")
+    if ac := _small_signal(table.info):
+        meta["SsAmplitude [V]"] = f"{ac:.6g}"
+    meta["Max. Voltage [V]"] = f"{np.abs(V).max():.6g}"
+    return Measurement(path, 1, 1, "CV", [], meta, notes, columns)
 
 
 # --------------------------------------------------------------------------

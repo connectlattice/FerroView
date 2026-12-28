@@ -17,8 +17,9 @@ K. Yazawa et al., Mater. Horiz., 10.1039/D3MH00365E; R. Guido et al., Adv. Sci. 
 """
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +37,8 @@ MODELS = (("KAI2", "KAI, n = 2", "One switching time t₀ for the whole film. n 
 VIEWS = (("all", "All plots"), ("fit", "Normalized polarization against log t"), ("F", "Distribution function F(log t₀), NLS"),
          ("N", "Nucleation rate, SNNG"), ("rate", "Rate of change df/dlog t"), ("fwhm", "FWHM of df/dlog t against voltage"), ("w2", "FWHM of F (2w) against voltage, NLS"))
 FWHM_KAI2 = 0.5312
+OWN = "own"                                # in place of a model: the fit that was saved with the curve
+TITLE = "# FerroView fitted curve"
 _NUMBER_V = r"(?<![\d.A-Za-z])([-−]?\d+(?:\.\d+)?)\s*V(?![A-Za-z0-9])"
 _THETA = (np.arange(1500) + 0.5) / 1500 * np.pi - np.pi / 2
 _TAN = np.tan(_THETA)                      # equal parts of the area of a Lorentzian
@@ -83,6 +86,8 @@ class Curve:
 
     def fit(self, name):
         """Fit or None"""
+        if name == OWN or OWN in self.raw.fits:
+            return self.raw.fits.get(OWN)
         if name not in self.raw.fits:
             try:
                 self.raw.fits[name] = fit(self.t, self.y, name)
@@ -90,6 +95,81 @@ class Curve:
                 self.raw.fits[name] = str(e)
         f = self.raw.fits[name]
         return f if isinstance(f, Fit) else None
+
+
+def from_kinetics(table, r, old=None):
+    """The processed runs of the sub-tab Data as a curve for the sub-tab Fitting, or None if there are too few.
+    old: the curve that was made from them before. It stays as it is, with its fits, if nothing changed"""
+    if len(r.pulses) < 3:
+        return None
+    q, what = ("dP", "Psw") if "dP" in r.series else ("dQ", "ΔQ")
+    t, y, v = np.asarray(r.width, float), np.asarray(r.series[q], float), r.pulses[0].voltage
+    if old is not None:
+        o = old.sets[0]
+        v = o.voltage if v is None else v                      # typed in the sub-tab Fitting
+        if o.what == what and o.voltage == v and np.array_equal(o.t, t) and np.array_equal(o.y, y):
+            return old
+    sample = re.sub(r"[\s_,]*" + _NUMBER_V, "", table.tag).strip(" _,-") or table.path.parent.name
+    m = Measurement(table.path, 1, 1, "FIT", [Raw(t, y, what, v)], {"From": "sub-tab Data", "Curve": table.tag})
+    m.tag, m.sample = f"{sample} {v:g} V" if v is not None else table.tag, sample
+    return m
+
+
+# --------------------------------------------------------------------------
+# One file for every fitted curve, to compare them later without a new fit
+# --------------------------------------------------------------------------
+def save_fitted(curve, label, name, path, by=""):
+    """The normalized curve and its fit as a text file, for Origin, Excel and the sub-tab Compare"""
+    f = curve.fit(name)
+    t = np.logspace(*np.log10(span([curve])), 400)
+    times = {"z": {"NLS": "t1", "SNNG": "Time of half switching"}.get(f.model, "t0"), "peak": "Time of the highest nucleation rate", "imp": "Impingement time"}
+
+    def line(k, v):
+        e = f.err.get(k)
+        if k in times:
+            return f"# {times[k]} (s): {10 ** v:.4g}" + (f" (± {e:.2g} decades)" if e is not None else "")
+        return f"# {'w (decades)' if k == 'w' else k}: {v:.4g}" + (f" (± {e:.2g})" if e is not None else "")
+    head = [TITLE, f"# Curve: {label}", f"# Sample: {curve.sample}", f"# Voltage (V): {'' if curve.voltage is None else format(curve.voltage, 'g')}",
+            f"# Model: {name_of(name)}", *(line(k, v) for k, v in f.p.items() if k != "a"),
+            f"# FWHM of df/dlog t (decades): {f.fwhm:.4g}", f"# R²: {f.r2:.5f}", *([f"# Note: {f.note}"] if f.note else []),
+            *(f"# {n}" for n in curve.notes[:1]), *([f"# Saved with: {by}"] if by else []),
+            "# Read by FerroView: " + json.dumps({"name": name, "fit": asdict(f), "what": curve.raw.what, "voltage": curve.voltage, "sample": curve.sample})]
+    ts, slope = slopes(curve.t, curve.y)
+    cols = [("Write width (s)", curve.t), ("Normalized polarization", curve.y), ("Write width (s)", ts), ("df/dlog t", slope),
+            ("Time (s)", t), ("Normalized polarization, fit", model(f, t)), ("df/dlog t, fit", rate(f, t))]
+    with open(path, "w", encoding="utf-8-sig", newline="") as out:
+        out.write("\r\n".join(head) + "\r\n" + "\t".join(n for n, _ in cols) + "\r\n")
+        for i in range(max(len(v) for _, v in cols)):
+            out.write("\t".join(f"{v[i]:.8g}" if i < len(v) else "" for _, v in cols) + "\r\n")
+
+
+def load_fitted(path):
+    """[Measurement (kind "DONE")] of a file made by save_fitted, or None for any other file"""
+    path = Path(path)
+    if path.suffix.lower() != ".txt":
+        return None
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            if f.readline().strip() != TITLE:
+                return None
+            lines = f.read().splitlines()
+    except (OSError, ValueError):
+        return None
+    try:
+        info = json.loads(next(x for x in lines if x.startswith("# Read by FerroView: ")).partition(": ")[2])
+        k = next(i for i, x in enumerate(lines) if not x.startswith("#"))
+        rows = [x.split("\t")[:2] for x in lines[k + 1:]]
+        data = np.array([[_num(a), _num(b)] for a, b in (r for r in rows if len(r) == 2)])
+        data = data[np.isfinite(data).all(axis=1)]
+        fit_ = Fit(**info["fit"])
+        name, v, sample = str(info["name"]), info["voltage"], str(info["sample"])
+        if len(data) < 3 or kind(name) not in [m for m, *_ in MODELS]:
+            raise ValueError
+    except (StopIteration, ValueError, KeyError, TypeError):
+        raise DataError("This file of a fitted curve was changed or is not complete. Save the fit again.") from None
+    m = Measurement(path, 1, 1, "DONE", [Raw(data[:, 0], data[:, 1], info.get("what", ""), v, {OWN: fit_})], {"Model": name_of(name)})
+    m.tag, m.sample = f"{sample} {v:g} V, {name_of(name)}" if v is not None else f"{path.stem}, {name_of(name)}", sample
+    return [m]
 
 
 # --------------------------------------------------------------------------
@@ -168,6 +248,9 @@ def load(path):
 def prepare(table) -> Curve:
     """Divide the curve by its own last value"""
     raw = table.sets[0]
+    if OWN in raw.fits:                                        # saved with its fit: normalized before
+        f = raw.fits[OWN]
+        return Curve(table.sample, raw, raw.t, raw.y, [f"{table.meta['Model']}, saved with this curve. R² = {f.r2:.4f}." + (f" Note: {f.note}." if f.note else "")])
     if len(raw.t) < 3:
         raise DataError(f"Only {len(raw.t)} write widths: not enough for a curve.")
     last = raw.y[-1]
@@ -179,7 +262,7 @@ def prepare(table) -> Curve:
     if y.max() > 1.1:
         notes.append(f"Check this curve: it goes up to {y.max():.2f} times its last value. All normalized values depend on that one point.")
     if raw.voltage is None:
-        notes.append("Voltage not found in the file. Click its cell in the table below to enter it.")
+        notes.append("The voltage of this curve is not known. Click its cell in the table below to enter it.")
     return Curve(table.sample, raw, raw.t, y, notes)
 
 
@@ -416,17 +499,35 @@ def span(curves):
     return min(c.t.min() for c in curves) / 2, max(c.t.max() for c in curves) * 2
 
 
-def by_sample(items):
-    """{sample: [Curve, ...]} in the order of the voltage, only curves with a voltage"""
-    out = {}
+def by_sample(items, name=None):
+    """{sample: [Curve, ...]} in the order of the voltage, only curves with a voltage. Saved fits: by model too, if there are several"""
+    out, models = {}, {model_of(c, name) for _, c in items} if name == OWN else set()
     for _, c in items:
         if c.voltage is not None:
-            out.setdefault(c.sample, []).append(c)
+            out.setdefault(c.sample + (f", {name_of(model_of(c, name))}" if len(models) > 1 else ""), []).append(c)
     return {k: sorted(v, key=lambda c: c.voltage) for k, v in out.items()}
 
 
+def model_of(c, name):
+    """The model of this curve: name, or the one that was saved with it"""
+    if name != OWN:
+        return name
+    f = c.raw.fits[OWN]
+    return f"SNNG:{f.p['m']:g}" if f.model == "SNNG" and "m" not in f.err else f.model
+
+
 def tables(items, name):
-    """Sheets for Excel and Origin. items: [(legend text, Curve), ...], name: model or None"""
+    """Sheets for Excel and Origin. items: [(legend text, Curve), ...], name: model, OWN or None"""
+    if name == OWN:                                            # saved curves can have different models: their parameters stand side by side
+        groups = {}
+        for x in items:
+            groups.setdefault(model_of(x[1], name), []).append(x)
+        parts = [dict(_tables(v, k)) for k, v in groups.items()]
+        return [(s, [c for p in parts for c in p.get(s, [])]) for s in ("Normalized", "Fit", "Parameters") if any(s in p for p in parts)]
+    return _tables(items, name)
+
+
+def _tables(items, name):
     data, lines, pars = [], [], []
     grid = np.logspace(*np.log10(span([c for _, c in items])), 400)
     for label, c in items:
@@ -469,6 +570,17 @@ def tables(items, name):
     return [*out, ("Parameters", pars)] if pars else out
 
 
+def views(name, curves):
+    """[(key, menu), ...] of the plots that this model has, or that all saved curves have"""
+    models = {kind(model_of(c, name)) for c in curves} if name == OWN else {kind(name)} if name else set()
+    only = lambda m: models == {m}
+    fits = {"F": only("NLS"), "w2": only("NLS"), "N": only("SNNG"), "fwhm": bool(models)}
+    volts = len({c.voltage for c in curves if c.voltage is not None}) > 0
+    return [(k, text) for k, text in VIEWS if fits.get(k, True) and (volts or k not in ("fwhm", "w2"))]
+
+
 def name_of(name):
+    if name == OWN:
+        return "saved fits"
     text = next(b for k, b, _ in MODELS if k == kind(name))
     return text + (f", m = {float(name.split(':')[1]):g}" if ":" in name else "")

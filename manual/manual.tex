@@ -1,7 +1,7 @@
 % SPDX-License-Identifier: GPL-3.0-only
 % FerroView user manual. Build it with:  python manual/make_manual.py   (needs XeLaTeX; it also makes the pictures)
 \documentclass[11pt,a4paper]{article}
-\providecommand{\ver}{0.0}\providecommand{\when}{\today}
+\providecommand{\ver}{0.0}\providecommand{\when}{\today}\input{img/marks}
 \usepackage{amsmath,amssymb}
 \usepackage{fontspec}
 \setmainfont{Latin Modern Roman}\setsansfont{Latin Modern Sans}\setmonofont{Latin Modern Mono}
@@ -12,6 +12,7 @@
 \newcommand{\ui}[1]{{\sffamily\bfseries #1}}                      % buttons, menus and fields
 \newcommand{\doi}[1]{\href{https://doi.org/#1}{doi:#1}}
 \newcommand{\code}[1]{{\ttfamily #1}}
+\newfontfamily{\zhfont}{Noto Sans CJK SC}\newcommand{\zh}[1]{{\zhfont #1}}
 \newcommand{\shot}[3]{\begin{figure}[H]\centering{\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.3pt}\fcolorbox{black!25}{white}{\includegraphics[width=#1\linewidth]{img/#2.png}}}\caption{#3}\end{figure}}
 \newenvironment{tab}[1]{\par\addvspace{4pt}\noindent\small\renewcommand{\arraystretch}{1.22}\tabularx{\linewidth}{#1}\toprule}{\bottomrule\endtabularx\par\addvspace{6pt}}
 \newsavebox{\hintbox}
@@ -21,6 +22,7 @@
 \graphicspath{{./}}
 \pagestyle{fancy}\fancyhf{}\fancyhead[L]{\small\itshape FerroView \ver\ User Manual}\fancyhead[R]{\small\itshape\nouppercase{\leftmark}}\fancyfoot[C]{\thepage}
 \renewcommand{\headrulewidth}{0.3pt}\setlength{\headheight}{14pt}
+\usepackage{etoolbox}\makeatletter\patchcmd{\l@section}{1.0em}{0.55em}{}{}\makeatother
 \setcounter{tocdepth}{2}\newcommand{\tight}{\setlength{\parskip}{0pt}}\emergencystretch=2em
 \begin{document}
 \begin{titlepage}\centering
@@ -39,10 +41,35 @@ Southern University of Science and Technology (SUSTech), Shenzhen, China\par\vsp
 \when\par\vspace{12mm}
 \end{titlepage}
 \setcounter{page}{2}
-{\small\tight\tableofcontents}
-\vspace{8mm}
+{\footnotesize\tight\renewcommand{\baselinestretch}{0.93}\selectfont\tableofcontents}
+\vspace{4mm}
 \noindent All pictures show made-up curves, not measured data. The program itself contains no data. Words in \ui{bold sans serif} are buttons, menus and fields in the program.
 \clearpage
+\needspace{8\baselineskip}
+\section{What is new in version 1.12}\label{new}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.13\linewidth}@{}}
+  \textbf{Topic} & \textbf{What changed} & \textbf{Read more} \\ \midrule
+  Tabs & Every kind of measurement has its own tab: \ui{All}, \ui{DHM}, \ui{PUND}, \ui{FM-Endurance}, \ui{C--V}, \ui{DC IV}, \ui{Kinetics}. The sub-tabs separate the instruments, and \ui{Compare} puts their files together. The selected tab has a green border and stays until you click another one. & Section~\ref{tabs} \\
+  File list & It shows only the files of the selected tab. The tab \ui{All} shows every file. & Section~\ref{tabs} \\
+  Drop-down lists & They offer only what the files in the plot have. & Section~\ref{tabs} \\
+  DHM loops & FM-DHM files of the Keithley: the loops A and C are joined to one closed loop, as on the TF3000. C~$-$~B gives $2P_{\mathrm{r}}$ without the leakage that both loops share. & Section~\ref{dhmloops} \\
+  Centre of the loops & All hysteresis loops are centred as on the TF3000. The box \emph{Centre loop vertically} is gone. & Section~\ref{centre} \\
+  Area and thickness & Your values replace those in the file, for every value and every plot. The box \emph{Correct P for my electrode area} is gone. & Section~\ref{area} \\
+  FM-Endurance & New name of the tab \emph{Endurance}. The state before cycling (0 cycles) is drawn at 0.1, as on the TF3000. $P_{\mathrm{r}}^{\pm}$, $2P_{\mathrm{r}}$ and $2P_{\mathrm{r}}$ (C~$-$~B) can be plotted against the cycles. & Section~\ref{fm} \\
+  C--V & Files of the capacitance unit of a Keithley 4200A. The small signal is shown in the file list. $d_{33}$ appears only when the tester really measured it. & Section~\ref{cv} \\
+  Kinetics & Three sub-tabs: \ui{Data}, \ui{Fitting} and \ui{Compare}. The processed curves go to \ui{Fitting} by themselves. Every fitted curve can be saved as a file of its own, and the saved files can be plotted together. & Sections~\ref{kin}, \ref{fit}, \ref{kincmp} \\
+  Language & English and Chinese. Choose it in the installer, and change it with one click at the right end of the menu bar. & Section~\ref{language} \\
+  Updates & A message tells you when a new version is on GitHub. & Section~\ref{update} \\
+  Colors & The palette \ui{Nature (NPG)} with ten colors as in figures of Nature journals. & Section~\ref{colors} \\
+\end{tab}
+
+\subsection{Values that can differ from version 1.11}
+Some values change a little, because the calculation now follows the TF3000. When you compare new results with older ones, open the old files again with this version.
+\begin{itemize}
+  \item \textbf{FM-DHM files of the Keithley:} $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ came from loop A. Now they come from the loops A and C joined. The values that the test itself wrote are still there under \ui{Pr+ and Pr$-$ (from summary.csv)}.
+  \item \textbf{Other hysteresis files of the Keithley:} the loop was centred between its highest and lowest point. Now it is centred between its two ends at $+V_{\max}$ and $-V_{\max}$. $2P_{\mathrm{r}}$ does not change.
+  \item \textbf{aixACCT files with another area than in the file:} $P$ was not changed before, unless a box was ticked. Now $P$ always uses your area.
+\end{itemize}
 \needspace{8\baselineskip}
 \section{Install FerroView}\label{install}
 You need 64-bit Windows 10 or 11. Python and an administrator password are not needed.
@@ -50,8 +77,11 @@ You need 64-bit Windows 10 or 11. Python and an administrator password are not n
 \begin{enumerate}
   \item Open \href{https://github.com/connectlattice/FerroView/releases}{github.com/connectlattice/FerroView/releases}.
   \item Under \textbf{Assets}, download the file that ends in \code{\_Setup.exe}.
-  \item Start it and follow the steps. The Start menu, and the desktop if you tick it, then have an icon with the version, such as \emph{FerroView \ver}.
+  \item Start it and choose the language in the drop-down list (Figure~\ref{fig:setup}). The steps of the installation and FerroView itself are then in this language.
+  \item Follow the steps. The Start menu, and the desktop if you tick it, then have an icon with the version, such as \emph{FerroView \ver}.
 \end{enumerate}
+
+\shot{0.50}{../../assets/setup_language}{The first window of the installer. It can look a little different on your computer.\label{fig:setup}}
 
 \begin{hint}
 \textbf{Windows shows a blue warning?} The program is not signed, so Windows does not know it. Download it only from the page above, then choose \ui{More info} and \ui{Run anyway}.
@@ -59,8 +89,18 @@ You need 64-bit Windows 10 or 11. Python and an administrator password are not n
 
 \textbf{No permission to install?} Download the file that ends in \code{\_Portable.exe} and start it directly. It opens more slowly.
 
-\subsection{Update}
-Choose \ui{Help $\rightarrow$ Check for updates}, download the new Setup file and run it. It replaces the older version, so only one FerroView stays on the PC. FerroView goes online only when you choose this, and sends nothing about you or your data.
+\subsection{Update}\label{update}
+When a new version is on GitHub and the computer is online, FerroView shows this message after the start:
+
+\shot{0.42}{update}{The message about a new version. The numbers are an example.}
+
+Click \ui{Download}, save the new Setup file, close FerroView and run the file. It replaces the older version, so only one FerroView stays on the PC. Your settings are kept. \ui{Later} shows the message again another day; \ui{Skip this version} waits for the version after it.
+
+FerroView asks GitHub once a day for the number of the newest version. It sends nothing about you or your data. Without internet, nothing happens and no message appears. To switch it off, untick \ui{Help $\rightarrow$ Check for updates at the start}. You can check at any time with \ui{Help $\rightarrow$ Check for updates}.
+
+\begin{hint}
+\textbf{Version 1.11 and older} do not have this message. There, use \ui{Help $\rightarrow$ Check for updates}.
+\end{hint}
 
 \subsection{Remove}
 Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarrow$ FerroView $\rightarrow$ Uninstall}. Your measurement files are not touched.
@@ -68,9 +108,9 @@ Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarro
 \needspace{8\baselineskip}
 \section{First steps}\label{first}
 \begin{enumerate}
-  \item Start FerroView. The start screen shows the version while the program loads. Then drop your files on the window, or click \ui{Open files\ldots{}}
+  \item Start FerroView. The start screen shows the version while the program loads. Then drop your files on the window, or click \ui{Open files\ldots{}} FerroView opens the tab that fits the file.
   \item Look at the column \ui{Status}. If it says \emph{Needs values}, enter area and thickness (Section~\ref{area}).
-  \item Click a row to see its plot. Choose the kind of plot with the tabs.
+  \item Click a row to see its plot. Choose under \ui{Show} what is plotted.
   \item Click \ui{Export\ldots{}} to save figures and data, or \ui{Open in Origin} to draw the visible plot in Origin.
 \end{enumerate}
 
@@ -78,7 +118,7 @@ Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarro
 \begin{tikzpicture}
   \node[anchor=north west,inner sep=0,draw=black!25] (m) {\includegraphics[width=0.92\linewidth]{img/main.png}};
   \begin{scope}[shift={(m.north west)},x={(m.north east)},y={(m.south west)}]
-    \foreach \n/\x/\y in {1/0.017/0.42,2/0.2/0.42,3/0.2/0.562,4/0.2/0.76,5/0.775/0.083,6/0.883/0.168,7/0.82/0.76,8/0.6/0.96,9/0.386/0.054}
+    \foreach \n/\x/\y in \marks
       \node[circle,fill=mark,text=white,font=\sffamily\bfseries\scriptsize,inner sep=1.6pt,minimum size=4.6mm] at (\x,\y) {\n};
   \end{scope}
 \end{tikzpicture}
@@ -88,14 +128,16 @@ Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarro
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.05\linewidth}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}X@{}}
   \textbf{No.} & \textbf{Part} & \textbf{What it does} \\ \midrule
   1 & Tick box & Only ticked rows are compared and exported. Click the name to select a row. \\
-  2 & File list & One row per measurement: color, type, area, thickness and status. Area and thickness can be edited in the list. \\
-  3 & Area and thickness & Type values once and use them for all or for the selected rows. \\
-  4 & Analysis & DHM loop, PUND pulse order, and how $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ are read. \\
-  5 & Tabs & Loop, Compare, All, Transient, Endurance, C--V, DC IV, Kinetics, Fitting. \\
-  6 & Show, Axes, colors & What is plotted, the axis ranges, and the curve colors. \\
-  7 & Notes & What you should know about the selected file. \\
-  8 & Results & \ui{Copy table} copies all values for Origin or Excel. \\
-  9 & Export\ldots{} & Saves figures and data of the ticked rows. \ui{Open in Origin} is next to it. \\
+  2 & File list & The files of the selected tab: color, type, area, thickness and status. Area and thickness can be edited in the list. \\
+  3 & Area and thickness & Type values once and use them for all files in the list or for the selected ones. \\
+  4 & PUND & Pulse order, and how $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ are read. Only in the tab \ui{PUND}. \\
+  5 & Tabs & The kind of measurement. The green border marks the selected one. \\
+  6 & Sub-tabs & The instrument, or \ui{Compare} for the files of all instruments. \\
+  7 & Show, Axes, colors & What is plotted, the axis ranges, and the curve colors. \\
+  8 & Notes & What you should know about the selected file. \\
+  9 & Results & \ui{Copy table} copies all values for Origin or Excel. \\
+  10 & Export\ldots{} & Saves figures and data of the ticked rows. \ui{Open in Origin} is next to it. \\
+  11 & Language & English or Chinese. \\
 \end{tab}
 
 \subsection{The four words in the Status column}
@@ -107,6 +149,27 @@ Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarro
 \end{tab}
 
 \needspace{8\baselineskip}
+\section{Tabs and sub-tabs}\label{tabs}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.17\linewidth}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{Tab} & \textbf{Sub-tabs} & \textbf{What it shows} \\ \midrule
+  \ui{All} & -- & Every ticked file in a small plot of its own. Double-click a file in the list to go to its tab. \\
+  \ui{DHM} & \ui{TF3000}, \ui{Keithley 4200-SCS}, \ui{Compare} & Hysteresis loops \\
+  \ui{PUND} & \ui{TF3000}, \ui{Keithley 4200-SCS}, \ui{Compare}, \ui{Transient} & Switched polarization. \ui{Transient} shows the pulses of the selected file against time. \\
+  \ui{FM-Endurance} & \ui{TF3000}, \ui{Keithley 4200-SCS}, \ui{Compare} & Values against the number of cycles \\
+  \ui{C--V} & \ui{TF3000}, \ui{Keithley 4200-SCS}, \ui{Compare} & Capacitance, permittivity and $\tan\delta$ \\
+  \ui{DC IV} & \ui{Keithley 2636}, \ui{Keithley 4200-SCS}, \ui{Compare} & Leakage and breakdown \\
+  \ui{Kinetics} & \ui{Data}, \ui{Fitting}, \ui{Compare} & Switching kinetics of the Keithley 4200A \\
+\end{tab}
+\begin{itemize}
+  \item \textbf{The sub-tab of an instrument} shows the selected file. \textbf{Compare} plots all ticked files of this kind together, also from different instruments.
+  \item \textbf{The selected tab stays.} FerroView changes it only when you open a new file, to show you this file.
+  \item \textbf{The file list} belongs to the tab. Files of other tabs are still open, but they are not listed. \ui{Apply to all}, \ui{Export\ldots{}} and \ui{Remove all from this list} also use only the files in the list.
+  \item \textbf{The lists above the plot} change with the files. For example, \emph{C~$-$~B} appears only for FM-DHM files of the Keithley, and a comparison of different endurance tests offers only $P_{\mathrm{r}}$, $2P_{\mathrm{r}}$ and $E_{\mathrm{c}}$, because these mean the same in every test.
+\end{itemize}
+
+\shot{0.80}{tabs}{The tab \ui{DHM} with its sub-tabs. The green border shows where you are.}
+
+\needspace{8\baselineskip}
 \section{Files you can open}\label{files}
 Open files with \ui{Open files}, open a whole folder with \ui{Import $\rightarrow$ Folder}, or drop them on the window. You can mix all types. FerroView finds the type from the data; you do not choose it.
 
@@ -116,6 +179,7 @@ Open files with \ui{Open files}, open a whole folder with \ui{Import $\rightarro
   Keithley 4200A & hysteresis (DHM), PUND & Excel or text & area, thickness \\
   Keithley 4200A & endurance & Excel or text & area \\
   Keithley 4200A & custom fatigue test FM-DHM (Section~\ref{fmdhm}) & export folder with \code{.csv} files, or Excel & thickness \\
+  Keithley 4200A & C--V & Excel or text & area, thickness \\
   Keithley 2636, 4200A and others & DC I--V & Excel, \code{.csv} or text & area, thickness \\
   Keithley 4200A & switching kinetics & Excel, split into text files first (Section~\ref{kin}) & waveform, write voltage, area \\
 \end{tab}
@@ -131,99 +195,158 @@ If a column name has a unit, such as \code{Time\_us} or \code{Current (mA)}, Fer
   PUND & \code{V} \code{I} \code{t} & \code{pundTest} \\
   Endurance & \code{iteration} \code{P} \code{U} \code{N} \code{D} & \code{pundEndurance} \\
   Hysteresis or PUND from another pulse test & \code{VMeasCh1} \code{IMeasCh2} \code{TimeOutput} & any PMU test \\
+  C--V & \code{DCV\_GB} \code{Cp\_GB} \code{Gp\_GB} \code{F\_GB} & sweep of the capacitance unit (CVU) \\
 \end{tab}
 
 \subsection{Custom fatigue test FM-DHM}\label{fmdhm}
-These are the files of the user module \code{FE\_FatigueDHM}. At chosen cycle numbers it measures three loops: A starts with positive voltage, B and C start with negative voltage. Open the whole export folder, or drop its files together.
+These are the files of the user module \code{FE\_FatigueDHM}. At chosen cycle numbers it measures the three loops A, B and C (Section~\ref{dhmloops}). Open the whole export folder, or drop its files together.
 
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
   \textbf{File} & \textbf{What you get} \\ \midrule
-  \code{dhm\_NNN\_Mcyc.csv} & The loops at M cycles, with the measured current. \ui{DHM loop} 1, 2 and 3 are the loops A, B and C. \\
-  \code{summary.csv} & Pr, Ec, Psw, Pnsw and the peak current against the cycles, in the tab \ui{Endurance}. \\
-  Excel file of Clarius & The same table, and loop A at every cycle number with 200 points. It has no current; FerroView shows the slope of the polarization instead, so sharp peaks are lower than measured. \\
+  \code{dhm\_NNN\_Mcyc.csv} & Tab \ui{DHM}: the loops at M cycles, with the measured current. \\
+  \code{summary.csv} & Tab \ui{FM-Endurance}: $P_{\mathrm{r}}$, $2P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ against the cycles. They are calculated from the \code{dhm\_\ldots{}.csv} files, so keep all files in one folder. \\
+  Excel file of Clarius & The same table, but only with loop A, and loop A at every cycle number with 200 points. It has no current; FerroView shows the slope of the polarization instead, so sharp peaks are lower than measured. \\
 \end{tab}
 
-The electrode area is read from \code{summary.csv}, so keep it in the same folder, or from the \code{Settings} sheet. Type the film thickness. The file \code{progress.log} is skipped.
-
-The values at 0 cycles have no place on a logarithmic axis. To see them, set the scale of the cycle axis to \ui{Linear} with \ui{Axes}. How Pr is calculated, and what leakage does to it, is in Section~\ref{fmdhmcalc}.
+The electrode area is read from \code{summary.csv} or from the \code{Settings} sheet. Type the film thickness. The file \code{progress.log} is skipped.
 
 \needspace{8\baselineskip}
 \section{Area and thickness}\label{area}
-Type the values, then click \ui{Apply to all} or \ui{Apply to selected}. For a round pad, type its diameter; the area is calculated.
-
-\ui{Use file values} goes back to the values in the file. You can also edit a single number in the file list.
+The area and the thickness in a file can be wrong, for example when they were not changed in the tester for a new sample. Type the right values and click \ui{Apply to all} or \ui{Apply to selected}. For a round pad, type its diameter; the area is calculated.
 
 \shot{0.60}{area}{A 40~µm pad and a 10~nm film.}
 
-\subsection{What the area changes}
-\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
-  \textbf{Tester} & \textbf{P} & \textbf{J} \\ \midrule
-  \textbf{aixACCT} & Already calculated by the tester with \emph{its} area. Your area does not change P, unless you tick \ui{Correct P for my electrode area}. & uses your area \\
-  \textbf{Keithley} & uses your area, because the file holds only current and charge & uses your area \\
+\textbf{Your values replace those in the file.} Every value and every plot is calculated again:
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{You type} & \textbf{What changes} \\ \midrule
+  \textbf{twice the area} & $P$, $J$, capacitance per area and $\varepsilon_{\mathrm{r}}$ become half as large. $E$ and $E_{\mathrm{c}}$ stay the same. \\
+  \textbf{twice the thickness} & $E$ and $E_{\mathrm{c}}$ become half as large, and $\varepsilon_{\mathrm{r}}$ twice as large. $P$, $J$ and the measured capacitance stay the same. \\
 \end{tab}
 
+A note below the plot shows both numbers, that of the file and yours. \ui{Use file values} goes back to the values in the file. You can also edit a single number in the file list.
+
 \begin{hint}
-\textbf{Check the area first when values look strange.} If the area is 4 times too small, $2P_{\mathrm{r}}$ of a Keithley file is 4 times too large. A pad diameter of 20~µm instead of 40~µm does exactly this.
+\textbf{Check the area first when values look strange.} If the area is 4 times too small, $2P_{\mathrm{r}}$ is 4 times too large. A pad diameter of 20~µm instead of 40~µm does exactly this.
 \end{hint}
 
 \textbf{Two top pads in series} through a floating bottom electrode: enter twice the film thickness, because the voltage drops across two films.
 
 \needspace{8\baselineskip}
-\section{Hysteresis and PUND}\label{loops}
+\section{DHM: hysteresis loops}\label{loops}
+Open the tab \ui{DHM} and the sub-tab of your instrument. Click a file to see its loop. Under \ui{Show} you choose P--E and J--E as two plots, one plot with two axes, or only one of them. \ui{V, I and P against time} shows voltage, current and polarization of this loop against time.
 
-\subsection{See one loop}
-Tab \ui{Loop}. Choose under \ui{Show} whether P--E and J--E are two plots, one plot with two axes, or only one of them.
+\shot{0.80}{dhm}{An FM-DHM file of the Keithley: the loops A and C joined.}
+
+\subsection{Why there are three loops}\label{dhmloops}
+A DHM test does not measure only one loop. The TF3000 and the FM-DHM test of the Keithley run three triangular loops, with a pause before each of them:
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=0.92cm,y=0.95cm,line cap=round,line join=round]
+  \draw[black!35,thin] (-0.4,0)--(10.2,0) node[right,font=\small]{$t$};
+  \foreach \x/\n in {0/A,3.6/B,7.2/C} {\node[font=\sffamily\bfseries] at (\x+1.2,1.55) {\n};}
+  \draw[thick,black!55] (0,0)--(0.6,1)--(1.2,0);
+  \draw[line width=2.2pt,ferro] (1.2,0)--(1.8,-1)--(2.4,0);
+  \draw[line width=1.6pt,draw=mark,dashed] (3.6,0)--(4.2,-1)--(4.8,0);
+  \draw[thick,black!55] (4.8,0)--(5.4,1)--(6,0);
+  \draw[line width=1.6pt,draw=mark,dashed] (7.2,0)--(7.8,-1)--(8.4,0);
+  \draw[line width=2.2pt,ferro] (8.4,0)--(9,1)--(9.6,0);
+  \foreach \x in {3,6.6} {\node[font=\scriptsize,black!60,align=center] at (\x,0.28) {pause};}
+  \begin{scope}[shift={(0.4,-2.9)}]
+    \draw[line width=2.2pt,ferro] (0,0)--(0.6,1)--(1.2,0)--(1.8,-1)--(2.4,0);
+    \node[right,font=\small,align=left] at (2.9,0) {\textbf{A and C joined:} second half of C, then second half of A.\\One closed loop, for $P_{\mathrm{r}}^{+}$, $P_{\mathrm{r}}^{-}$ and $E_{\mathrm{c}}$.};
+    \draw[line width=1.6pt,draw=mark,dashed] (0.6,-2)--(1.2,-3)--(1.8,-2);
+    \node[right,font=\small,align=left] at (2.9,-2.4) {\textbf{C $-$ B:} the first halves have the same voltage. The film switches\\only in C, so the difference is the switching part, for $2P_{\mathrm{r}}$.};
+  \end{scope}
+\end{tikzpicture}
+\caption{The voltage of the three loops, and what is made from them.}
+\end{figure}
+
+\textbf{A single loop does not close.} During the pause before a loop, a part of the polarization is lost (relaxation). So the first half of A or C starts from a relaxed film. The second halves do not have this problem: there is no pause before them. That is why the TF3000 joins the second half of C and the second half of A to one closed loop. FerroView does the same with FM-DHM files of the Keithley.
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.27\linewidth}@{}}
+  \textbf{Loop} & \textbf{What it is} & \textbf{Offered for} \\ \midrule
+  \ui{A and C joined} & the closed loop. The normal choice. & TF3000, FM-DHM \\
+  \ui{Loop A}, \ui{Loop C} & the single loops as measured & TF3000, FM-DHM \\
+  \ui{Loop B} & It brings the film to the positive state before loop C. Its first half does not switch. & FM-DHM \\
+  \ui{C $-$ B} & only the switching part. Current that is the same in both loops, such as leakage, is removed. It has one half, so it gives $2P_{\mathrm{r}}$ but no $P_{\mathrm{r}}^{+}$ and $P_{\mathrm{r}}^{-}$. & FM-DHM \\
+\end{tab}
+
+Files with only one loop, such as those of \code{doubleSweepSeg}, have no list \ui{Loop}.
+
+\begin{hint}
+\textbf{The joined loop still contains leakage}, on the TF3000 and on the Keithley. If the film leaks, compare $2P_{\mathrm{r}}$ with \emph{2Pr (C~$-$~B)} in the table: a large difference is leakage. For a leaky film, use C~$-$~B or PUND.
+\end{hint}
+
+\subsection{Compare several loops}
+Tick the files and open the sub-tab \ui{Compare}. Files of both instruments can be in one plot.
+
+\shot{0.80}{compare}{Loops of the TF3000 at two frequencies in the sub-tab \ui{Compare}.}
+
+\needspace{8\baselineskip}
+\section{PUND}\label{pund}
+Tab \ui{PUND}. FerroView subtracts the second pulse from the first one, so only the switched part remains.
 
 \shot{0.80}{keithley}{A Keithley PUND file. The note compares $2P_{\mathrm{r}}$ with $Q_{\mathrm{sw}}$ calculated by the Keithley.}
 
-\subsection{Compare several loops}
-Tick the rows and open the tab \ui{Compare}. The tab \ui{All} shows every ticked measurement in its own small plot.
+\subsection{See the pulses}
+The sub-tab \ui{Transient} shows voltage and current of all four pulses of the selected file, and P against U or N against D. It works for files of both instruments.
 
-\shot{0.80}{compare}{Four loops in the tab \ui{Compare}.}
+\shot{0.80}{transient}{The first pulse P contains the switching current and everything else. U contains only everything else. Their difference is the switching current.}
 
-\subsection{See voltage and current against time}
-Tab \ui{Transient}. For PUND it shows the pulse trains, and P against U or N against D. For hysteresis it shows voltage, current and polarization; Keithley files show the charge Q.
+\subsection{Settings}
+They are below the file list, only in this tab.
 
-\shot{0.80}{transient}{PUND: the first pulse P contains the switching current and everything else. U contains only everything else. Their difference is the switching current.}
-
-\subsection{Settings under Analysis}
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
-  \ui{DHM loop} & aixACCT files hold up to three loops. Loop 1 is the usual choice. \\
-  \ui{PUND pulse order} & Choose N, D, P, U if the test started with the negative pulses. \\
-  \ui{PUND Pr and Ec} & \emph{Follow each pulse} is recommended. The other setting repeats older MATLAB scripts. \\
-  \ui{Centre loop vertically} & Removes a constant offset, so that $P_{\mathrm{r}}^{+}$ and $P_{\mathrm{r}}^{-}$ have the same size. Keithley hysteresis loops are always centred between their highest and lowest point, because the file does not contain the starting polarization. \\
+  \ui{Pulse order} & Choose N, D, P, U if the test started with the negative pulses. \\
+  \ui{Pr and Ec} & \emph{Follow each pulse} is recommended. The other setting repeats older MATLAB scripts. \\
 \end{tab}
 
 \needspace{8\baselineskip}
-\section{Endurance}\label{fm}
-Tab \ui{Endurance}. Choose the quantity under \ui{Show}. Several ticked files are drawn together, and the table lists every cycle number of the selected file.
+\section{FM-Endurance}\label{fm}
+Tab \ui{FM-Endurance}. Choose the quantity under \ui{Show}. The table lists every cycle number of the selected file.
 
-\shot{0.80}{keithley_fm}{Endurance from a Keithley 4200A: wake-up, then fatigue.}
+\shot{0.80}{fmdhm}{An FM-DHM test of the Keithley: $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ against the cycles, from the loops A and C joined.}
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
-  \textbf{Tester} & \textbf{What is available} \\ \midrule
-  aixACCT & $P_{\mathrm{r}}$, $2P_{\mathrm{r}}$, $E_{\mathrm{c}}$, imprint shift, $P_{\mathrm{sw}}$ and $P_{\mathrm{nsw}}$, peak current, permittivity, resistance, loss energy \\
-  Keithley & $P_{\mathrm{r}}$, $2P_{\mathrm{r}}$, $P_{\mathrm{sw}}$, $P_{\mathrm{nsw}}$, $P_{\mathrm{sw}}$ $-$ $P_{\mathrm{nsw}}$ \\
+  \textbf{File} & \textbf{What is available} \\ \midrule
+  TF3000 & $P_{\mathrm{r}}^{\pm}$, $2P_{\mathrm{r}}$, $E_{\mathrm{c}}$, imprint shift, $P_{\mathrm{sw}}$ and $P_{\mathrm{nsw}}$, peak current, permittivity, resistance, loss energy \\
+  Keithley, FM-DHM & $P_{\mathrm{r}}^{\pm}$, $2P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ from A and C joined, $2P_{\mathrm{r}}$ (C~$-$~B), the values of \code{summary.csv}, $P_{\mathrm{sw}}$ and $P_{\mathrm{nsw}}$, peak current \\
+  Keithley, \code{pundEndurance} & $P_{\mathrm{r}}^{\pm}$, $2P_{\mathrm{r}}$, $P_{\mathrm{sw}}$, $P_{\mathrm{nsw}}$, $P_{\mathrm{sw}}-P_{\mathrm{nsw}}$ \\
+  \ui{Compare}, different tests & $P_{\mathrm{r}}^{\pm}$, $2P_{\mathrm{r}}$, $E_{\mathrm{c}}$ \\
 \end{tab}
 
-\textbf{$P_{\mathrm{sw}}$ $-$ $P_{\mathrm{nsw}}$} is the switching polarization. For a Keithley file it is $Q_{\mathrm{sw}}$ divided by the area. Filled points show the positive value or $P_{\mathrm{sw}}$; open points show the negative value or $P_{\mathrm{nsw}}$.
+\textbf{Pr$^{+}$ and Pr$^{-}$ against log cycles:} open \code{summary.csv} from the export folder of the FM-DHM test and choose \ui{Pr+ and Pr$-$ (A and C joined)}. This is the same way of measuring as on the TF3000.
 
-aixACCT writes the state before cycling as 0.1 cycles. The Keithley cycle numbers are used exactly as saved.
+\textbf{2Pr without leakage:} choose \ui{2Pr (C $-$ B)}. Leakage that is the same in both loops is removed.
+
+\textbf{0 cycles:} a logarithmic axis has no place for 0. FerroView draws this point at 0.1, as the TF3000 does.
+
+\textbf{$P_{\mathrm{sw}}-P_{\mathrm{nsw}}$} is the switching polarization. For a \code{pundEndurance} file it is $Q_{\mathrm{sw}}$ divided by the area. In \code{summary.csv} of the FM-DHM test, $P_{\mathrm{sw}}$ and $P_{\mathrm{nsw}}$ belong to different polarities, so their difference still contains leakage and is no PUND result.
+
+Filled points show the positive value or $P_{\mathrm{sw}}$; open points show the negative value or $P_{\mathrm{nsw}}$.
+
+\shot{0.80}{keithley_fm}{A \code{pundEndurance} file of the Keithley: wake-up, then fatigue.}
 
 \needspace{8\baselineskip}
 \section{C--V and $\tan\delta$}\label{cv}
-Tab \ui{C--V}. It shows capacitance, relative permittivity $\varepsilon_{\mathrm{r}}$, loss $\tan\delta$, capacitance per area and $d_{33}$, against voltage or field.
+Tab \ui{C--V}. It shows capacitance, relative permittivity $\varepsilon_{\mathrm{r}}$, loss $\tan\delta$ and capacitance per area, against voltage or field. $d_{33}$ is offered only when the tester measured it.
 
 \shot{0.80}{cv}{Capacitance and $\tan\delta$ against voltage.}
 \begin{itemize}
-  \item $\varepsilon_{\mathrm{r}}$ depends on area and thickness. Check both.
-  \item If $\tan\delta$ is above 1, a note appears: leakage dominates there, so C and $\varepsilon_{\mathrm{r}}$ are not reliable.
-  \item Another note appears if the AC voltage is more than 10 \% of the largest bias.
+  \item \textbf{Area and thickness:} $\varepsilon_{\mathrm{r}}$ depends on both. The measured capacitance does not change when you type other values (Section~\ref{area}).
+  \item \textbf{Small signal:} the file list shows the amplitude of the AC voltage. It should be small, usually well below 1~V. If it is more than 10~\% of the largest bias, a note appears, because C is then averaged over a wide range of voltage. Check this setting on the tester before the measurement.
+  \item \textbf{Leakage:} if $\tan\delta$ is above 1, a note appears. C and $\varepsilon_{\mathrm{r}}$ are not reliable there.
   \item \ui{Log $\tan\delta$} is useful when $\tan\delta$ covers a wide range.
 \end{itemize}
 
+\textbf{Keithley 4200A:} FerroView reads the columns of the capacitance unit, with any letters for the terminals: \code{DCV} with \code{Cp} and \code{Gp}, \code{Cp} and \code{D}, \code{Cs} and \code{Rs}, or \code{Cs} and \code{D}. $\tan\delta$ is calculated from the second value:
+\begin{equation}
+  \tan\delta = \frac{G_{\mathrm{p}}}{2\pi f\,C_{\mathrm{p}}} \qquad\text{or}\qquad \tan\delta = 2\pi f\,C_{\mathrm{s}}R_{\mathrm{s}} .
+\end{equation}
+
 \needspace{8\baselineskip}
 \section{DC I--V}\label{iv}
-The tab \ui{DC IV} shows leakage and breakdown measurements. Click \ui{Open DC IV files\ldots{}} or drop the files on the window. Excel, CSV and text files work.
+The tab \ui{DC IV} shows leakage and breakdown measurements. Its sub-tabs separate files of the Keithley 2636 and of the Keithley 4200-SCS; \ui{Compare} plots them together. Click \ui{Open DC IV files\ldots{}} or drop the files on the window. Excel, CSV and text files work. If a file does not tell its instrument, it goes to the sub-tab that is open.
 
 FerroView looks for columns with voltage and current and ignores everything else in the file. Names such as \code{AnodeV} and \code{AnodeI} (4200A), \code{Voltage (V)} and \code{Current (A)}, or \code{SMUA\_V} and \code{SMUA\_I} are recognized. Units in the names, such as mV or nA, are used.
 
@@ -240,7 +363,15 @@ FerroView looks for columns with voltage and current and ignores everything else
 \section{Switching kinetics}\label{kin}
 A kinetics test repeats the same waveform and changes only the width of the write pulse: pre-pole, write, Read 1, Read 2. The switched charge is Read 1 $-$ Read 2. The Keithley saves an Excel file in which \textbf{each sheet is one write pulse}.
 
-The work has two steps. Both are in the menu \ui{Kinetics} and at the top of the tab \ui{Kinetics}.
+The tab \ui{Kinetics} has three sub-tabs, one after the other:
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.17\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.2\linewidth}@{}}
+  \ui{Data} & split the Excel files, find the write pulses, see the switched charge & this section \\
+  \ui{Fitting} & normalize and fit every curve, and save it & Section~\ref{fit} \\
+  \ui{Compare} & plot the saved fitted curves together & Section~\ref{kincmp} \\
+\end{tab}
+
+The first part has two steps. Both are at the top of the sub-tab \ui{Data} and in the menu \ui{Kinetics}.
 
 \subsection{Step 1: split the Excel files}
 Click \ui{1. Split Excel files\ldots{}} and choose one or more files. Every sheet becomes a text file in the same folder. For example, \code{HZO.xlsx} with the sheet \code{Run101} gives \code{HZO\_Run101.txt}. The Excel files are not changed.
@@ -296,16 +427,20 @@ Choose \ui{Show $\rightarrow$ Waveform as saved}. You see the voltage of Ch1 and
 
 \needspace{8\baselineskip}
 \section{Fitting: KAI, NLS and SNNG}\label{fit}
-The tab \ui{Fitting} compares switching curves of different voltages and fits them with three models. It opens the Excel files that FerroView saved after processing.
+The sub-tab \ui{Kinetics $\rightarrow$ Fitting} normalizes the switching curves of different voltages and fits them with three models.
 
 \begin{enumerate}
-  \item Process the data in the tab \ui{Kinetics} (Section~\ref{kin}). Click \ui{Export} and keep \ui{Plotted data for Origin, Excel} ticked. This saves \code{Origin\_data.xlsx}.
-  \item In the tab \ui{Fitting}, click \ui{Open processed files\ldots{}} and choose the file. You can choose several files together, for example one for each voltage.
+  \item Process the text files in the sub-tab \ui{Data} (Section~\ref{kin}). Their curves are then in \ui{Fitting} by themselves. You do not have to export anything first.
+  \item To add older results, click \ui{Open processed files\ldots{}} and choose the \code{Origin\_data.xlsx} that was saved with \ui{Export}. You can choose several files together.
   \item Each curve is divided by its own last value, so every curve ends at 1. All ticked curves are in one plot.
   \item Click a model: \ui{KAI, n~=~2}, \ui{KAI, free n}, \ui{NLS} or \ui{SNNG}. The fits appear in the plots, and the parameters in the table.
+  \item Click \ui{Save fitted curves\ldots{}} Every ticked curve becomes a text file of its own (Section~\ref{kincmp}).
 \end{enumerate}
 
 \shot{1.00}{fitting}{Made-up curves at four voltages with the NLS fit. The dashed line is the FWHM of the KAI model with $n=2$.}
+
+The list \ui{Show} offers the plots that belong to the model: the distribution function only for NLS, the nucleation rate only for SNNG.
+
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
   \textbf{Plot under Show} & \textbf{What it shows} \\ \midrule
   \textbf{Normalized polarization} & symbols: your data, solid lines: the fit, against $\log t$ \\
@@ -320,9 +455,20 @@ The tab \ui{Fitting} compares switching curves of different voltages and fits th
   \item \textbf{SNNG} is for abrupt switching. Set $m$ next to the button, or choose \ui{m fitted} (the lowest value), which needs many points on the steep part.
   \item \textbf{Which model?} Compare $R^2$ in the table. An FWHM far above 0.53 decades, or one that changes with the voltage, speaks for NLS~\cite{yang}. Switching that is steeper than KAI with $n=2$ (FWHM below 0.53) speaks for SNNG~\cite{yazawa}. The equations are in Section~\ref{fits}.
   \item \textbf{Not saturated at the last point:} this note means that the curve is probably still rising at the longest write. Its last value counts as 100 \% anyway, so $w$ and the FWHM come out too small. Measure longer writes if you can.
-  \item \textbf{Voltage missing or wrong?} Click it in the table and type the right one.
+  \item \textbf{Voltage missing or wrong?} Click it in the table and type the right one. The voltage of a curve that comes from \ui{Data} is changed there.
   \item \textbf{Export} saves the normalized data, the fitted curves and the parameters in one Excel file, together with the figures.
 \end{itemize}
+
+\subsection{Compare fitted curves}\label{kincmp}
+\begin{enumerate}
+  \item In \ui{Fitting}, choose the best model for your curves and click \ui{Save fitted curves\ldots{}} Each file holds one curve: the normalized data, the fit and its parameters. The name of the file has the sample, the voltage and the model.
+  \item In the sub-tab \ui{Compare}, click \ui{Open fitted files\ldots{}} and choose the files, also from different samples and with different models.
+  \item The curves are plotted together exactly as they were saved: \textbf{symbols are your data, solid lines are the fits}. Nothing is fitted again.
+\end{enumerate}
+
+\shot{0.95}{kincmp}{Saved fitted curves of two made-up films in \ui{Kinetics $\rightarrow$ Compare}.}
+
+To fit a curve again, go back to \ui{Fitting}, fit it and save it under the same name.
 
 \needspace{8\baselineskip}
 \section{Axes, colors and legends}\label{look}
@@ -334,9 +480,9 @@ After zooming with the magnifier, \ui{Use zoomed view} takes over this range. Th
 
 \shot{0.75}{axes}{The window \ui{Axes}.}
 
-\subsection{Colors and legends}
+\subsection{Colors and legends}\label{colors}
 \begin{itemize}
-  \item \textbf{All curves:} choose a palette under \ui{Colors}. Many palettes of Origin are included, such as Candy, Viridis and Maple.
+  \item \textbf{All curves:} choose a palette under \ui{Colors}. \ui{Nature (NPG)} has ten colors often used for figures in Nature journals. Many palettes of Origin are included, such as Candy, Viridis and Maple.
   \item \textbf{Spread} uses the whole palette, which is good for a series. \textbf{Reverse} turns the order around.
   \item \textbf{One curve:} click its color in the file list.
   \item \textbf{P, J and pulses:} use the small color buttons above the plot.
@@ -346,7 +492,7 @@ After zooming with the magnifier, \ui{Use zoomed view} takes over this range. Th
 
 \needspace{8\baselineskip}
 \section{Export and Origin}\label{export}
-Tick the rows you want, then click \ui{Export}. The preview shows the figure as it will be saved.
+Open the tab with your files, tick the rows you want, then click \ui{Export}. The window offers only what these files have. The preview shows the figure as it will be saved. To save files of all kinds together, open the tab \ui{All} first.
 
 \shot{0.88}{export}{The \ui{Export} window with its preview.}
 \begin{enumerate}
@@ -356,8 +502,10 @@ Tick the rows you want, then click \ui{Export}. The preview shows the figure as 
   \item Choose the folder and click \ui{Export}.
 \end{enumerate}
 
+If a loop other than \ui{A and C joined} is chosen in the tab \ui{DHM}, the figures are saved for this loop and its name is in the file name, for example \code{\_C-B}.
+
 \subsection{Data for Origin}
-\code{Origin\_data.xlsx} has one sheet per plot. The columns are X, Y, X, Y, and so on. The first three rows are the long name, the unit and the legend text. After importing, set the columns to XY XY. In the sheets Endurance and C-V, each file has one X column followed by all its Y columns.
+\code{Origin\_data.xlsx} has one sheet per plot. The columns are X, Y, X, Y, and so on. The first three rows are the long name, the unit and the legend text. After importing, set the columns to XY XY. In the sheets FM-Endurance and C-V, each file has one X column followed by all its Y columns.
 
 \subsection{Open in Origin}
 If Origin or OriginPro 2021 or later is on the same PC, \ui{Open in Origin} draws the visible plot there. Origin starts by itself if it is closed, which can take half a minute. In an open Origin, a new workbook and a new graph are added to your project.
@@ -378,6 +526,7 @@ The electric field and the current density follow from the film thickness $d$ an
   \textbf{Value} & \textbf{Definition} \\ \midrule
   $P_\mathrm{r}$ & $P$ when the field first returns to zero after the peak \\
   $2P_\mathrm{r}$ & $P_\mathrm{r}^{+}-P_\mathrm{r}^{-}$, the change when the whole film switches from one state to the other \\
+  $2P_\mathrm{r}$ (C $-$ B) & the same change, from the loops C and B of the FM-DHM test (Section~\ref{fmdhmcalc}) \\
   $E_\mathrm{c}$ & $E$ where $P$ crosses zero while the film switches \\
   $E$ at $J$ peak & field of the largest switching current. Empty if the largest current is at the maximum field, because that is leakage. \\
   $\varepsilon_\mathrm{r}$ & $C\,d/(\varepsilon_0 A)$ \\
@@ -386,30 +535,37 @@ The electric field and the current density follow from the film thickness $d$ an
 \subsection{PUND}
 The pulse method separates the switching current from everything else~\cite{liang,scott}: U is subtracted from P, and D from N, point by point. Only the switched part remains.
 \begin{itemize}
-  \item \textbf{aixACCT:} the polarization columns of the file are used.
+  \item \textbf{aixACCT:} the polarization columns of the file are used. If you type another area, $P$ is multiplied by the area of the tester and divided by yours.
   \item \textbf{Keithley:} the current is integrated, $P=\frac{1}{A}\int I\,\mathrm{d}t$. Each branch then runs from $-P_\mathrm{r}$ to $+P_\mathrm{r}$, so $2P_\mathrm{r}$ is the mean of both sides. This is the same definition as $Q_\mathrm{sw}$ of the Keithley:
 \end{itemize}
 \begin{equation}
   Q_\mathrm{sw} = \frac{(\mathrm{P}-\mathrm{U})-(\mathrm{N}-\mathrm{D})}{2}.
 \end{equation}
 
+\subsection{Centre of a hysteresis loop}\label{centre}
+A tester measures only how much $P$ changes. Where zero is has to be decided afterwards. FerroView does it as the TF3000: at the two ends of the loop, $P$ has the same size,
+\begin{equation}
+  P(+V_{\max}) = -P(-V_{\max}) .
+\end{equation}
+$2P_{\mathrm{r}}$ does not depend on this. $P_{\mathrm{r}}^{+}$ and $P_{\mathrm{r}}^{-}$ can have different sizes, for example because of imprint.
+
 \subsection{Hysteresis from a Keithley}
-The current is integrated, $P=\frac{1}{A}\int I\,\mathrm{d}t$. The loop is centred between its highest and lowest point. If it does not close, a note tells you how much is left at the end. The usual reasons are leakage, or a film that was not poled before the loop.
+The current is integrated, $P=\frac{1}{A}\int I\,\mathrm{d}t$, and the loop is centred as above. If it does not close, a note tells you how much is left at the end. The usual reasons are leakage, or a film that was not poled before the loop.
 
 \subsection{Loops of the FM-DHM test}\label{fmdhmcalc}
-Pr and Ec come from loop A, in the same way as in the test itself. The mean current $\bar I$ is taken as an offset:
+The second half of loop C ($0\rightarrow+V\rightarrow0$) and the second half of loop A ($0\rightarrow-V\rightarrow0$) are joined to one loop. Its mean current $\bar I$ is an offset and is subtracted, as on the TF3000:
 \begin{equation}
   P(t)=\frac{1}{A}\int_0^{t}\bigl(I-\bar I\,\bigr)\,\mathrm{d}t' + P_0 ,
 \end{equation}
-where $P_0$ puts the loop halfway between its highest and lowest point.
+where $P_0$ centres the loop. The single loops A and B get the same $P$ as the joined loop at $+V_{\max}$, and loop C at $-V_{\max}$, because the film is in the same state there.
 
 \begin{hint}
-\textbf{This closes every loop, also that of a leaky film.} Leakage changes with the voltage, so a constant cannot remove it, and Pr is then too high. If the charge of the offset is more than 10~\% of the height of the loop, a note says so.
+\textbf{This closes every loop, also that of a leaky film.} Leakage changes with the voltage, so a constant cannot remove it, and $P_{\mathrm{r}}$ is then too high. If the charge of the offset is more than 10~\% of the height of the loop, a note says so.
 \end{hint}
 
-The notes also give $2P_{\mathrm{r}}$ from the first, negative halves of the loops B and C. The film is already negative before B, so B does not switch there; before C it is positive, so C does:
+\textbf{C $-$ B:} the film is already negative before loop B, so the first half of B ($0\rightarrow-V\rightarrow0$) does not switch it. Before loop C it is positive, so the same voltage switches it:
 \begin{equation}
-  2P_{\mathrm{r}}=\frac{1}{A}\int_{0}^{T/2}\bigl(I_{\mathrm{B}}-I_{\mathrm{C}}\bigr)\,\mathrm{d}t .
+  2P_{\mathrm{r}}=\left|\frac{1}{A}\int_{0}^{T/2}\bigl(I_{\mathrm{C}}-I_{\mathrm{B}}\bigr)\,\mathrm{d}t\right| .
 \end{equation}
 An offset, and leakage that is equal in both loops, cancel. Leakage that depends on the polarization direction remains.
 
@@ -462,16 +618,33 @@ For $\tau_\mathrm{peak}\ll\bar t_\mathrm{imp}$ the model becomes KAI with $n=2$.
 All fits minimize the sum of the squared differences with the Levenberg--Marquardt method~\cite{marquardt}.
 
 \needspace{8\baselineskip}
+\section{Language}\label{language}
+Click \ui{English} or \ui{\zh{中文}} at the right end of the menu bar. The window changes at once, with the same files, settings and tab. FerroView remembers your choice. At the first start it takes the language that you chose in the installer. The portable version takes the language of Windows: Chinese on a Chinese computer, otherwise English.
+
+When you install a new version, the installer asks for the language again. If you only press \ui{OK}, FerroView keeps the language that it has.
+
+\shot{0.80}{chinese}{The same window in Chinese.}
+\begin{itemize}
+  \item \textbf{In both languages:} menus, tabs, buttons, lists, notes and messages, and the user guide in the program (\ui{Help $\rightarrow$ User guide}).
+  \item \textbf{Always in English:} axis labels, legends, exported files and graphs in Origin. So the figures of all users look the same and are ready for a paper.
+\end{itemize}
+
+\textbf{Correct a translation, or add a language.} All texts are in one table, \code{languages.csv}, with one column for every language. It can be edited in Excel; save it again as \emph{CSV UTF-8}. Parts such as \code{\{0\}} stand for numbers and names and must stay. A new language is one more column.
+
+\needspace{8\baselineskip}
 \section{Problems and solutions}\label{help}
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
   \textbf{What you see} & \textbf{What to do} \\ \midrule
   Status \emph{Needs values} & Enter area and thickness, then \ui{Apply to all}. \\
   $2P_{\mathrm{r}}$ is far too large or too small & Check the pad area and its unit, µm\textsuperscript{2}. \\
-  Note \emph{Area mismatch} & The aixACCT tester used another area than you entered. If yours is right, tick \ui{Correct P for my electrode area}. \\
+  Note \emph{P was calculated again with your electrode area} & You typed another area than the file has. All values use yours. \ui{Use file values} goes back. \\
+  A file is not in the list & The list shows only the files of the selected tab. Open the tab \ui{All} to see every file. \\
+  No list \ui{Loop}, or no \emph{C $-$ B} & Only files with several loops have it. For FM-DHM files, open the \code{dhm\_\ldots{}.csv} files, not the Excel file. \\
+  $P_{\mathrm{r}}$ of an FM-DHM test is not that in \code{summary.csv} & FerroView joins the loops A and C; the test uses loop A only. The values of the test are under \ui{Pr+ and Pr$-$ (from summary.csv)}. \\
   Note \emph{The loop does not close} & Leakage, or the film was not poled before the loop. $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ are only approximate. Try PUND, or a higher frequency. \\
-  Note \emph{P does not cross zero} & Try \ui{Centre loop vertically}. \\
+  Note \emph{The header gives an AC amplitude of \ldots{}} & The small signal of the C--V measurement was too large. Measure again with a smaller one. \\
   \emph{No switching peak is reported} & The largest current is at the maximum field. This is leakage, or the film does not switch completely. \\
-  \emph{The pulse voltages are not in the order + + $-$ $-$} & Change \ui{PUND pulse order}. \\
+  \emph{The pulse voltages are not in the order + + $-$ $-$} & Change \ui{Pulse order} below the file list. \\
   \emph{No measurement was recognised} & Compare the column names with Section~\ref{files}. \\
   A Keithley file is \emph{neither one loop nor the four pulses} & It is probably a kinetics file. Use the menu \ui{Kinetics}. \\
   The number of kinetics files does not match & Select all text files of one sweep, and only those. Correct the number if a run is missing. \\
@@ -491,7 +664,8 @@ Choose \ui{Help $\rightarrow$ Report a problem}, or write to \href{mailto:shahba
   Ctrl+Shift+O & Open a folder \\
   Ctrl+S & Export \\
   Ctrl+Shift+G & Open the visible plot in Origin \\
-  Ctrl+1 to Ctrl+9 & Loop, Compare, All, Transient, Endurance, C--V, DC IV, Kinetics, Fitting \\
+  Ctrl+1 to Ctrl+7 & All, DHM, PUND, FM-Endurance, C--V, DC IV, Kinetics \\
+  Ctrl+Tab & Next sub-tab \\
   Ctrl+Shift+A & Axes \\
   Ctrl+0 & Reset zoom \\
   Ctrl+Shift+C & Copy the results table \\

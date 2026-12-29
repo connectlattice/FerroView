@@ -296,6 +296,68 @@ def dc_iv(folder):
             f.write(f"\t{v:g}\t{i:.5E}" + ("\tIV data: Voltage(V), Current(A).Testing time:2026/1/1/12:00:00" if k == 0 else "") + "\n")
 
 
+def dc_loops(folder, name="IV_loops_1.5V_Delay-0.2", top=1.5, step=.025, loops=3, delay=.2, points=None, seed=0):
+    """Loops 0 → + → − → 0 of a made-up thin film, as the LabVIEW program for the Keithley 2636 saves them with the time: no header, a remark
+    in the first line. points: the measurement was stopped after so many points"""
+    rng, n = np.random.default_rng(seed), round(top / step)
+    one = np.r_[np.arange(0, n), np.arange(n, -n, -1), np.arange(-n, 1)] * step
+    V = np.round(np.tile(one, loops), 4)[:points]
+    way = np.sign(np.diff(V, prepend=V[0] - step, append=V[-1]))[1:]                                   # the current is higher on the way up
+    later = 1 + .5 * (np.arange(len(V)) // len(one))                                                   # and grows from loop to loop
+    I = 6e-10 * np.sinh(np.abs(V) / .28) * np.sign(V) * (1 + .22 * way) * later + 3e-11 * way
+    I = I * (1 + rng.normal(0, .01, len(V))) + rng.normal(0, 2e-12, len(V))
+    t = np.cumsum(np.r_[0, .204 + delay + rng.normal(0, 3e-4, len(V) - 1)])
+    path = Path(folder) / f"{name}.txt"
+    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
+        for k, row in enumerate(zip(t, V, I)):
+            f.write("\t{:.10g}\t{:g}\t{:.5E}".format(*row) + ("\tIV data: Time(s), Voltage(V), Current(A).Testing time:2026/1/1/12:00:00" if k == 0 else "") + "\n")
+    return path
+
+
+# highest write voltage of the R-V loops of one made-up tunnel junction
+JUNCTION = (1, 1.5, 2)
+
+
+def rv(folder, top=2.0, loops=2, step=.05, read=-.1, low=60e6, high=190e6, seed=0, name="A1", remark=True, uneven=False,
+       pulse=.001, wait=.001, length=.3, stop=None):
+    """R-V loops as our LabVIEW program saves them: the waveform in two columns, the reads in three more, filled up with zeros, and a
+    Chinese remark in the first line. Positive pulses set the low resistance, both states switch at 0.85 V. uneven: write pulses of 1 to 3 ms.
+    pulse, wait, length: of the write pulse, the pause and the read, s. stop: the measurement was stopped after so many reads"""
+    from math import erf
+    rng, n = np.random.default_rng(seed), round(top / step)
+    one = np.r_[np.arange(0, n), np.arange(n, -n, -1), np.arange(-n, 1)] * step
+    part = lambda v: .5 + .5 * erf((v - .85) / .22 / 2 ** .5)            # of the film that a pulse of this height switches
+    t, wave, reads, state = .0, [], [], .35
+    for k in range(loops):
+        for v in one:
+            state = max(state, part(v)) if v > 0 else min(state, 1 - part(-v))
+            R = low * (high / low) ** (1 - state) * (1 + rng.normal(0, .012))
+            a = t + (pulse if not uneven else rng.choice([.001, .002, .003], p=[.7, .25, .05]))
+            b, c = a + wait, a + wait + length
+            wave += [(t, 0), (t, 0), (t, v), (a, v), (a, 0), (b, 0), (b, read), (c, read), (c, 0)]
+            reads.append((c, v, read / R))
+            t = c + rng.uniform(-.0009, .0018)                            # the clock of the program: a write can begin before the read ends
+    reads = reads[:stop]
+    path = Path(folder) / f"{name}_10nA_10uA_{top:g}V_{step:g}_{pulse * 1000:g}ms_{read:g}V_1ms_1ms_{loops}.txt"
+    with open(path, "w", encoding="gb18030", newline="\r\n") as f:
+        for i, (x, u) in enumerate(wave):
+            t, v, c = reads[i] if i < len(reads) else (0, 0, 0)
+            f.write(f"\t{x:.10g}\t{u:.4g}\t{t:.10g}\t{v:.4g}\t{c:.5E}" + "\tRV测试数据，时间(s)，输出电压(V)；时间(s)，输出电压(V),测试电流(A)。    测试时间：2026/1/1/12:00:00" * (remark and i == 0) + "\n")
+    return path
+
+
+def r_cycles(folder, name="R_cycles_A", high=2.2e7, low=1.6e3, wear=6e5, last=6.3, seed=0, names=True):
+    """Both states of a made-up junction against the cycles. They come closer after so many cycles"""
+    rng, n = np.random.default_rng(seed), np.unique(np.round(np.logspace(0, last, 45)))
+    good = 1 / (1 + (n / wear) ** 1.2)
+    a = high * 10 ** (-.8 * (1 - good)) * (1 + rng.normal(0, .05, len(n)))
+    b = low * 10 ** (1.3 * (1 - good)) * (1 + rng.normal(0, .04, len(n)))
+    path = Path(folder) / f"{name}.txt"
+    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
+        f.write("Cycles\tHRS (Ohm)\tLRS (Ohm)\n" * names + "".join(f"{x:.0f}\t{y:.4e}\t{z:.4e}\n" for x, y, z in zip(n, a, b)))
+    return path
+
+
 # voltage, log t1, w of the processed curves
 FITS = ((18, -3.6, .42), (20, -4.4, .30), (22, -5.1, .21), (24, -5.7, .14))
 
@@ -343,6 +405,11 @@ def write_all(folder):
     processed(folder / "Processed_kinetics.xlsx")
     abrupt(folder / "Processed_abrupt.xlsx")
     dc_iv(folder)
+    dc_loops(folder)
+    for k, top in enumerate(JUNCTION):
+        rv(folder, top, seed=k)
+    r_cycles(folder)
+    r_cycles(folder, "R_cycles_B", 1.5e7, 5e3, 2e4, seed=1, names=False)
     kinetics(folder / "kinetics")
     fm_dhm(folder / "fatigue")
     return files(folder)

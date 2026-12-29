@@ -973,6 +973,10 @@ class DirectCurrent(unittest.TestCase):
         self.assertAlmostEqual(r.params["E_max"], 10 / 3, 6)
         k = np.argmin(np.abs(r.E - 1))
         self.assertAlmostEqual(np.log10(r.params["J_at_pos"]), np.log10(r.J[k]), 1)
+        only_area = iv.process(a, 1256.64)
+        np.testing.assert_allclose(iv.series(only_area, "logJV"), (V, np.abs(I) / 1256.64e-8), rtol=1e-12)
+        self.assertIsNone(iv.series(only_area, "J"))
+        self.assertIn("Until then the plot shows J–V", " ".join(only_area.notes))
         free = iv.process(a)                                                 # I–V needs no area and thickness
         self.assertIsNone(iv.series(free, "J"))
         self.assertEqual(len(iv.series(free, "I")[0]), 401)
@@ -1008,6 +1012,72 @@ class DirectCurrent(unittest.TestCase):
             p.write_text(rows(v, lambda k, v, i: 50 + v), encoding="utf-8")
             self.assertIsNone(iv.load(p))
 
+    def test_time_in_the_first_column(self):
+        """The remark in the first line of the files of the 2636 says what the columns are"""
+        import fe_iv as iv
+        p = DEMO / "IV_loops_1.5V_Delay-0.2.txt"
+        t, V, I = np.array([line.split("\t")[1:4] for line in p.read_text(encoding="utf-8").splitlines()], float).T
+        m, = iv.load(p)
+        np.testing.assert_array_equal(m.sets[0], (V, I))                     # not the time as the voltage
+        self.assertEqual((m.conditions, m.meta["Instrument"]), ("±1.5 V", "Keithley 2636"))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.txt"
+
+            def read(columns, remark, sure=True, encoding="utf-8"):
+                lines = ["\t" + "\t".join(f"{x:.12g}" for x in row) for row in zip(*columns)]
+                p.write_text("\n".join([lines[0] + "\t" + remark, *lines[1:]]) + "\n", encoding=encoding)
+                return iv.load(p, sure)
+            for columns, remark, encoding in (
+                    ((V, I), "IV data: Voltage(V), Current(A).Testing time:2026/1/1/12:00:00", "utf-8"),
+                    ((V, I, t), "IV data: Voltage(V), Current(A), Time(s).Testing time:2026/1/1/12:00:00", "utf-8"),
+                    ((t, I * 1e9, V), "IV data: Time(s), Current(nA), Voltage(V)", "utf-8"),
+                    ((t, 0 * t + 300, V, I), "IV data: Time(s), Temperature(K), Voltage(V), Current(A)", "utf-8"),
+                    ((t, V, I), "IV测试数据，时间(s)，输出电压(V)，测试电流(A)。测试时间：2026/1/1/12:00:00", "gb18030"),
+                    ((V, I), "IV data: Time(s), Voltage(V), Current(A)", "utf-8"),                 # the time is named, but not there
+                    ((t, V, I), "IV data: Voltage(V), Current(A)", "utf-8")):                      # and the other way round
+                m, = read(columns, remark, encoding=encoding)
+                np.testing.assert_allclose(m.sets[0], (V, I), rtol=1e-9, err_msg=remark)
+                self.assertEqual(m.meta["Instrument"], "Keithley 2636")
+            self.assertIsNone(read((t, V, I), ""))                           # nothing says what it is
+            np.testing.assert_allclose(read((t, V, I), "", False)[0].sets[0], (V, I), rtol=1e-9)       # opened with "Open DC IV files…"
+            np.testing.assert_allclose(read((V, I, V / I), "", False)[0].sets[0], (V, I), rtol=1e-9)
+            self.assertIsNone(read((t * 1e-6, V, I), "Time(s), Voltage(V), Current(A)"))               # pulses
+
+    def test_loops(self):
+        import fe_iv as iv
+        from fe_core import Measurement
+        make = lambda V, I=None: iv.process(Measurement(Path("a"), 1, 1, "IV", [(np.array(V, float), 1e-9 * np.array(V, float) if I is None else I)]), 314, 3)
+        with tempfile.TemporaryDirectory() as d:
+            m, = iv.load(made_up.dc_loops(d, loops=4))
+            r, (V, I) = iv.process(m, 314, 3), m.sets[0]
+            self.assertEqual([(x.number, len(x.V), x.complete) for x in r.loops], [(k, 241, True) for k in (1, 2, 3, 4)])
+            self.assertIn("964 points, loops: 4.", r.notes[0])
+            for k, x in enumerate(r.loops):
+                part = slice(241 * k, 241 * k + 241)
+                np.testing.assert_array_equal((x.V, x.I), (V[part], I[part]))
+                np.testing.assert_allclose((x.E, x.J), (V[part] / .3, I[part] / 314e-8), rtol=1e-12)
+                self.assertEqual((x.params["I_max"], x.params["I_min"]), (I[part][V[part].argmax()], I[part][V[part].argmin()]))
+            self.assertEqual([k for k, _ in iv.choices([r])], ["all", "last", 1, 2, 3, 4])
+            self.assertEqual([[x.number for x in iv.pick(r, k)] for k in ("all", "last", 2)], [[1, 2, 3, 4], [4], [2]])
+            names = [c[2] for c in iv.table([("a", r)])]
+            self.assertEqual((names[0], names[-1], len(names)), ("a, loop 1", "a, loop 4", 4 * 8))
+            p = Path(d) / "r.csv"
+            iv.save_csv([(m, 314, 3, r)], p, 1)
+            rows = [line.split(",")[:4] for line in p.read_text(encoding="utf-8-sig").splitlines()]
+            self.assertEqual((rows[0], [x[1] for x in rows[1:]]), (["File", "Loop", "Area_um2", "Thickness_nm"], ["1", "2", "3", "4"]))
+            r = iv.process(iv.load(made_up.dc_loops(d, points=400))[0])      # stopped in the second loop
+            self.assertEqual([(len(x.V), x.complete) for x in r.loops], [(241, True), (159, False)])
+            self.assertEqual([x.number for x in iv.pick(r, "last")], [1])
+        for name in ("IV_4200A.xlsx", "IV_2636.txt"):                        # a single sweep is not cut
+            r = iv.process(iv.load(DEMO / name)[0])
+            self.assertEqual((len(r.loops), len(r.loops[0].V), iv.choices([r])), (1, len(r.V), []))
+            self.assertEqual([c[2] for c in iv.table([("a", r)])], ["a"] * 3)
+        up = np.linspace(0, 5, 26)
+        self.assertEqual([len(x.V) for x in make(np.r_[up, up[-2::-1], up, up[-2::-1]]).loops], [51, 51])           # there and back twice
+        self.assertEqual([len(x.V) for x in make(np.tile(up, 3)).loops], [26, 26, 26])                              # only there: the jump back is no part
+        self.assertEqual(len(make(np.r_[up, -up]).loops), 1)                 # first the positive, then the negative branch
+        self.assertEqual([len(x.V) for x in make(np.r_[up[::-1] * -1, up[1:], up[-2::-1], up[1:] * -1]).loops], [101])                # −5 → 5 → −5
+
     def test_other_measurements_are_left_alone(self):
         import fe_iv as iv
         for p in made_up.files(DEMO):
@@ -1032,6 +1102,208 @@ class DirectCurrent(unittest.TestCase):
         clean = notes(1e-12 * np.exp(V))
         self.assertNotIn("compliance", clean)
         self.assertNotIn("breakdown", clean)
+
+
+class TunnelJunctions(unittest.TestCase):
+    """R-V loops: the made-up junction has 60 MΩ and 190 MΩ and switches at ±0.85 V"""
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def check(self, r, loops=2, low=60e6, high=190e6):
+        self.assertEqual(len(r.loops), loops)
+        for x in r.loops:
+            v = x.values
+            self.assertAlmostEqual(v["R_pos"] / low, 1, 1)
+            self.assertAlmostEqual(v["R_neg"] / high, 1, 1)
+            self.assertAlmostEqual(v["ratio"], v["R_neg"] / v["R_pos"], 9)
+            self.assertAlmostEqual(v["TER"], 100 * (v["ratio"] - 1), 6)
+            self.assertAlmostEqual(v["V_neg"], -.85, delta=.03)
+            if x.number > 1:
+                self.assertAlmostEqual(v["V_pos"], .85, delta=.03)
+
+    def test_file_of_the_labview_program(self):
+        import fe_rv as fr
+        for options in (dict(), dict(read=.2, seed=3), dict(remark=False), dict(uneven=True, loops=3)):
+            path = made_up.rv(self.dir.name, **options)
+            for ending in (".txt", ".xls"):                                      # LabVIEW likes this ending for text files
+                path = path.rename(path.with_suffix(ending))
+                m, = fr.load(path)
+                self.assertEqual((m.kind, m.instrument, m.needs_thickness, m.conditions), ("RV", "", False, "±2 V"))
+                s, n = m.sets[0], options.get("loops", 2)
+                self.assertEqual((len(s.V), int(np.isfinite(s.R).sum())), (161 * n, 161 * n))        # the zeros at the end are no reads
+                self.assertEqual(m.meta["Read voltage"], f"{options.get('read', -.1):g} V")
+                self.assertEqual((m.meta["Write pulse"], m.meta["Length of a read"]), ("1 ms", "300 ms"))
+                self.assertEqual("Timestamp" in m.meta, options.get("remark", True))
+                r = fr.process(m, 1000)
+                self.check(r, n)
+                self.assertEqual("1 ms to 3 ms" in " ".join(r.notes), "uneven" in options)
+                self.assertIn("Positive pulses set the low resistance", " ".join(r.notes))
+                np.testing.assert_allclose(fr.series(r, r.loops[0], "RA"), r.loops[0].R * 1e-5, rtol=1e-12)         # 1000 µm² = 1e-5 cm²
+                np.testing.assert_allclose(fr.series(r, r.loops[0], "I") * r.loops[0].R, abs(options.get("read", -.1)), rtol=1e-9)
+
+    def test_where_loops_begin_and_end(self):
+        import fe_rv as fr
+        way = lambda *corners: np.concatenate([np.linspace(a, b, round(abs(b - a) * 10) + 1)[i > 0:] for i, (a, b) in enumerate(zip(corners, corners[1:]))])
+        one = way(0, 1, -1, 0)
+        for name, V, ends in (("0 V twice", np.r_[one, one], [(0, 41), (41, 82)]), ("0 V once", way(0, 1, -1, 1, -1, 0), [(0, 41), (40, 81)]),
+                              ("from the lowest", way(-1, 1, -1, 1, -1), [(0, 41), (40, 81)]), ("first negative", -one, [(0, 41)]),
+                              ("one side", way(0, 1, 0, 1, 0), [(0, 21), (20, 41)]), ("growing", np.r_[one, 2 * one], [(0, 41), (41, 82)]),
+                              ("stopped", way(0, 1, -1, 1, .5), [(0, 41), (40, 56)]), ("only up", way(0, 1), [(0, 11)]), ("set and reset", np.tile([1.0, -1], 9), [(0, 18)]),
+                              ("measured voltage", np.r_[one, one] + np.random.default_rng(1).normal(0, 1e-3, 82), None)):
+            got = fr.split(np.asarray(V, float))
+            if ends:
+                self.assertEqual(got, ends, name)
+            else:
+                self.assertEqual(len(got), 2, name)
+
+    def test_tables_with_names(self):
+        import fe_rv as fr
+        import fe_iv as iv
+        m, = fr.load(made_up.rv(self.dir.name))
+        s, p = m.sets[0], Path(self.dir.name) / "t.csv"
+        rows = lambda *c: "".join(",".join(f"{x:.6e}" for x in r) + "\n" for r in zip(*c))
+        for text in ("Write voltage (V),Resistance (MΩ)\n" + rows(s.V, s.R / 1e6), "Point,Vwrite [mV],R (Ohm)\n" + rows(range(322), s.V * 1e3, s.R),
+                     "V_write (V),V_read (V),I_read (nA)\n" + rows(s.V, np.full(322, -.1), s.I * 1e9), "Voltage (V),Resistance (kOhm)\n" + rows(s.V, s.R / 1e3),
+                     "Film A\nPulse voltage,Read voltage,Read current\nV,V,A\n" + rows(s.V, np.full(322, .1), -s.I)):
+            p.write_text(text, encoding="utf-8")
+            t, = fr.load(p)
+            np.testing.assert_allclose(t.sets[0].R, s.R, rtol=1e-5, err_msg=text[:40])
+            self.check(fr.process(t))
+        from openpyxl import Workbook
+        wb = Workbook()
+        for k, name in enumerate("AB"):
+            ws = wb.create_sheet(name) if k else wb.active
+            ws.title = name
+            ws.append(["Write voltage (V)", "Resistance (Ω)"])
+            for v, r in zip(s.V, s.R):
+                ws.append([v, r * (k + 1)])
+        wb.save(p.with_suffix(".xlsx"))
+        a, b = fr.load(p.with_suffix(".xlsx"))
+        self.assertEqual((a.label, b.label), ("t_A", "t_B"))
+        self.check(fr.process(b), low=120e6, high=380e6)
+        V = np.linspace(-5, 5, 22)
+        p.write_text("Voltage (V),Current (A),Resistance (Ohm)\n" + rows(V, V * 1e-9, np.full(22, 1e9)), encoding="utf-8")       # a DC sweep with its V/I
+        self.assertIsNone(fr.load(p))
+        self.assertEqual(iv.load(p)[0].kind, "IV")
+        for p in made_up.files(DEMO):
+            self.assertEqual([m.kind for m in fr.load(p) or []], ["RV"] * ("10nA" in p.name) + ["RC"] * ("cycles" in p.name), p.name)
+
+    def test_endurance_files(self):
+        """The columns for the cycles and for R are found from names, English or Chinese, from the remark of the LabVIEW program, or from the numbers"""
+        import fe_rv as fr
+        n, rng = np.unique(np.round(np.logspace(0, 6, 25))), np.random.default_rng(0)
+        hi, lo = (x * np.exp(rng.normal(0, .03, len(n))) for x in (1.9e8, 6e7))
+        two = lambda a, b: np.column_stack([a, b]).ravel()                       # one row for every read
+        N, V, R, I = two(n, n), two(3.2 + 0 * n, -3.2 + 0 * n), two(lo, hi), two(-.1 / lo, -.1 / hi)
+        rows = lambda *c: ["\t" + "\t".join(f"{x:.9g}" for x in r) for r in zip(*c)]
+        when = "    测试时间：2026/1/1/12:00:00"
+        good = "E_10nA_3.2V_1ms_-0.1V.txt"                                       # the read voltage is the smallest one in the name
+        for name, remark, columns, states in (
+                ("a.txt", "耐久性测试数据，循环次数，高阻(Ω)，低阻(Ω)。" + when, (n, hi, lo), ("HRS", "LRS")),
+                ("b.txt", "疲劳测试数据：次数，低阻态电阻（MΩ），高阻态电阻（MΩ）。" + when, (n, lo / 1e6, hi / 1e6), ("LRS", "HRS")),
+                (good, "Endurance测试数据，循环次数，输出电压(V)，测试电流(A)。" + when, (N, V, I), ("after +V", "after −V")),
+                (good, "循环次数，读电流(nA)，读电流(nA)" + when, (n, -1e8 / lo, -1e8 / hi), ("LRS", "HRS")),
+                ("c.txt", "", (n, hi, lo), ("HRS", "LRS")), ("c.txt", "", (N, two(hi, lo)), ("HRS", "LRS")), ("c.txt", "", (N, V, R), ("after +V", "after −V")),
+                ("c.txt", "", (N, V, two(.1 + 0 * n, .1 + 0 * n), two(.1 / lo, .1 / hi)), ("after +V", "after −V"))):
+            p = Path(self.dir.name) / name
+            lines = rows(*columns)
+            p.write_bytes("\r\n".join([lines[0] + ("\t" + remark if remark else ""), *lines[1:], ""]).encode("gb18030"))
+            m, = fr.load(p)
+            r = fr.process(m)
+            self.assertEqual((m.kind, r.names, m.conditions, "Timestamp" in m.meta), ("RC", states, "1e6 cycles", bool(remark)), remark)
+            np.testing.assert_allclose(r.cycles, n)
+            np.testing.assert_allclose(r.ratio, hi / lo, rtol=1e-7, err_msg=remark)
+            np.testing.assert_allclose(r.R[states.index("HRS") if "HRS" in states else 1], hi, rtol=1e-7)
+        p = Path(self.dir.name) / "d.txt"
+        for text, states in (("Cycle number\tR after +V (kΩ)\tR after -V (kΩ)\n" + "\n".join(x[1:] for x in rows(n, lo / 1e3, hi / 1e3)), ("after +V", "after −V")),
+                             ("N;R+;R-\n" + "\n".join(x[1:].replace("\t", ";") for x in rows(n, lo, hi)), ("after +V", "after −V")),
+                             ("循环次数\t正向后电阻(MΩ)\t负向后电阻(MΩ)\n" + "\n".join(x[1:] for x in rows(n, lo / 1e6, hi / 1e6)), ("after +V", "after −V")),
+                             ("Film A\nCycles,Vwrite,Resistance (Ohm)\n" + "\n".join(x[1:].replace("\t", ",") for x in rows(N, V, R)), ("after +V", "after −V"))):
+            p.write_text(text, encoding="utf-8")
+            r = fr.process(fr.load(p)[0])
+            self.assertEqual(r.names, states, text[:30])
+            np.testing.assert_allclose(r.ratio, hi / lo, rtol=1e-7)
+        p.write_text("\n".join(rows(n, hi)), encoding="utf-8")                    # one state only
+        r = fr.process(fr.load(p)[0])
+        self.assertEqual((r.both, [name for name, _ in r.states], [k for k, _ in fr.views([r])]), (False, ["R"], ["logN", "N"]))
+        p.write_text("Cycles\tWrite voltage (V)\tRead current (A)\n" + "\n".join(x[1:] for x in rows(N, V, I)), encoding="utf-8")
+        with self.assertRaisesRegex(DataError, "no read voltage"):
+            fr.load(p)
+        for columns in ((np.arange(25.0), 1e-9 * np.arange(25)), (np.arange(25), .1 * np.arange(25), 1e-9 * np.arange(25)), (n, 20 + 0 * n, -20 + 0 * n),
+                        (np.arange(20, 60, .02), 100 + np.arange(2000)), (.01 * np.arange(500), 1e3 + np.arange(500))):
+            p.write_text("\n".join(rows(*columns)), encoding="utf-8")            # DC I–V, P against cycles, X-ray data, something against time
+            self.assertIsNone(fr.load(p))
+
+    def test_endurance_plots(self):
+        import fe_rv as fr
+        import fe_plots as pp
+        a, b = (fr.process(fr.load(DEMO / f"R_cycles_{x}.txt")[0]) for x in "AB")
+        self.assertEqual((a.names, b.names), (("HRS", "LRS"), ("HRS", "LRS")))
+        self.assertAlmostEqual(np.log10(a.ratio[0]), np.log10(2.2e7 / 1.6e3), 1)
+        self.assertIn("less than half of its first value after", a.notes[-1])
+        self.assertEqual([k for k, _ in fr.views([a])], ["logN", "N", "ratio", "step"])
+        self.assertEqual((fr.usual([a]), fr.usual([fr.Cycling(np.arange(9), (np.full(9, 2e8), np.full(9, 1e8)), ("HRS", "LRS"))])), ("logN", "N"))
+        for view, scales, names in (("logN", ("log", "log"), ["HRS", "LRS"]), ("N", ("log", "linear"), ["HRS", "LRS"]), ("ratio", ("log", "log"), ["x"]), ("step", ("linear", "log"), ["x"])):
+            ax = pp.rc_figure([("x", a)], pp.Style(), view).axes[0]
+            self.assertEqual((ax.get_xscale(), ax.get_yscale(), ax.get_legend_handles_labels()[1]), (*scales, names), view)
+        ax = pp.rc_figure([("A", a), ("B", b)], pp.Style()).axes[0]
+        self.assertEqual((len(ax.lines), ax.get_legend_handles_labels()[1], len({x.get_color() for x in ax.lines})), (4, ["A", "B"], 2))
+        ax = pp.rc_figure([("x", a)], pp.Style(axes={"rc_N": pp.Axis(alt=True)})).axes[0]
+        self.assertEqual(ax.get_xscale(), "linear")
+        self.assertEqual([c[0] for c in fr.cycling_table([("A", a)])], ["Cycles", "HRS", "LRS", "HRS / LRS"])
+        self.assertEqual([p for _, p in fr.prefixes([1.5e3, 2e3], [2e7])], ["k", "M"])
+        self.assertEqual([p for _, p in fr.prefixes([9e5], [2e6])], ["M", "M"])
+
+    def test_files_that_say_little(self):
+        import fe_rv as fr
+        p = made_up.rv(self.dir.name, low=100e6, high=100.2e6)                  # both states are the same
+        r = fr.process(fr.load(p)[0])
+        self.assertIn("not clearly different", " ".join(r.notes))
+        self.assertTrue(np.isnan([x.values[k] for x in r.loops for k in ("V_pos", "V_neg")]).all())
+        m, = fr.load(made_up.rv(self.dir.name, seed=5))
+        s = m.sets[0]
+        s.R[[3, 50, 120]] = np.nan                                               # current 0 or with the wrong sign
+        r = fr.process(m)
+        self.check(r)
+        self.assertIn("3 reads cannot be used", " ".join(r.notes))
+        s.V, s.R, s.I = s.V[:100], s.R[:100], s.I[:100]                          # stopped at −1 V: no way back from the negative pulses
+        r = fr.process(m)
+        self.assertEqual((len(r.loops), r.loops[0].complete), (1, False))
+        self.assertAlmostEqual(r.loops[0].values["R_pos"] / 60e6, 1, 1)
+        self.assertTrue(np.isnan(r.loops[0].values["TER"]))
+        s.R[:] = np.nan
+        self.assertRaises(DataError, fr.process, m)
+
+    def test_plot_and_results(self):
+        import csv
+        import fe_rv as fr
+        import fe_plots as pp
+        rs = [fr.process(fr.load(made_up.rv(self.dir.name, top, seed=k))[0], 1256.64) for k, top in enumerate((1, 2))]
+        self.assertEqual([k for k, _ in fr.views(rs)], ["R", "logR", "RA", "logRA", "I"])
+        self.assertEqual([k for k, _ in fr.views([fr.process(fr.load(made_up.rv(self.dir.name, 2))[0])])], ["R", "logR", "I"])
+        self.assertEqual([k for k, _ in fr.choices(rs)], ["all", "last", 1, 2])
+        for view, label in (("R", "R (MΩ)"), ("logR", "R (Ω)"), ("RA", "RA (kΩ·cm²)"), ("logRA", "RA (Ω·cm²)"), ("I", "|I| (nA)")):
+            ax = pp.rv_figure([("", rs[1])], pp.Style(), view).axes[0]
+            self.assertEqual((ax.get_ylabel(), ax.get_yscale(), len(ax.lines)), (label, "log" if "log" in view else "linear", 2))
+            self.assertEqual(ax.get_legend_handles_labels()[1], ["Loop 1", "Loop 2"])
+        two = pp.rv_figure([("1V", rs[0]), ("2V", rs[1])], pp.Style()).axes[0]
+        self.assertEqual((len(two.lines), two.get_legend_handles_labels()[1]), (4, ["1V", "2V"]))
+        self.assertEqual(len({x.get_color() for x in two.lines}), 2)              # one color for every file
+        looks = [("#111111", "-"), ("#222222", "-")]
+        ax = pp.rv_figure([("", rs[1])], pp.Style(), "R", looks, 2).axes[0]
+        self.assertEqual([x.get_color() for x in ax.lines], ["#222222"])          # loop 2 alone keeps its color
+        self.assertEqual([x.number for x in fr.pick(rs[0], "last")], [2])
+        many = pp.rv_figure([("", fr.process(fr.load(made_up.rv(self.dir.name, 1, loops=30))[0]))], pp.Style()).axes[0]
+        self.assertEqual((len(many.lines), len(many.get_legend_handles_labels()[1])), (30, 8))
+        out = Path(self.dir.name) / "r.csv"
+        m, = fr.load(made_up.rv(self.dir.name, 2))
+        fr.save_csv([(m, 1256.64, rs[1])], out)
+        with open(out, encoding="utf-8-sig", newline="") as f:
+            head, *rows = csv.reader(f)
+        self.assertEqual((len(rows), rows[1][head.index("Loop")]), (2, "2"))
+        self.assertAlmostEqual(float(rows[1][head.index("TER_percent")]), rs[1].loops[1].values["TER"], 1)
+        self.assertEqual(rows[0][head.index("Read_voltage")], "-0.1 V")
 
 
 class Fitting(unittest.TestCase):
@@ -1167,6 +1439,16 @@ class Program(unittest.TestCase):
         app.self_test(DEMO)
 
 
+def needs_two_languages(test):
+    """FerroView is offered in English only. These tests wait for the next language, see fe_lang.OFFERED"""
+    def run(self):
+        import fe_lang
+        if "zh" not in fe_lang.languages():
+            self.skipTest("English only")
+        test(self)
+    return run
+
+
 class Languages(unittest.TestCase):
     """languages.csv: all texts of the window in every language"""
     def tearDown(self):
@@ -1201,6 +1483,22 @@ class Languages(unittest.TestCase):
                             if re.search("[A-Za-z]{2}", t) and t != "PUND" and (name != "add" or " " in t):
                                 yield path.name, n.lineno, t
 
+    def test_only_offered_languages(self):
+        """The choice of version 1.12 or 1.13, or a table that is left in the folder, does not bring back a language"""
+        import fe_lang
+        if len(fe_lang.OFFERED) > 1:
+            self.skipTest("several languages")
+        with tempfile.TemporaryDirectory() as d:
+            before, fe_lang.FILE = fe_lang.FILE, Path(d) / "languages.csv"
+            self.addCleanup(setattr, fe_lang, "FILE", before)
+            for table in (None, "en English,zh 中文\nOpen files…,打开文件…\n"):
+                if table:
+                    fe_lang.FILE.write_text(table, encoding="utf-8-sig")
+                self.assertEqual(fe_lang.languages(), {"en": "English"})
+                fe_lang.use("zh")
+                self.assertEqual((fe_lang.now, fe_lang.T("Open files…")), ("en", "Open files…"))
+
+    @needs_two_languages
     def test_every_text_has_a_translation(self):
         import csv
         import fe_lang
@@ -1217,6 +1515,7 @@ class Languages(unittest.TestCase):
             fe_lang.use(code)
             self.assertEqual([x for x in shown if fe_lang._find(x[2]) is None], [], "add these texts to languages.csv")
 
+    @needs_two_languages
     def test_parts_that_change(self):
         from fe_lang import T, use
         use("zh")
@@ -1235,9 +1534,10 @@ class Languages(unittest.TestCase):
         setup = (ROOT / "FerroView.iss").read_text(encoding="utf-8-sig")
         offered = dict(re.findall(r'^Name: "(\w+)"; MessagesFile: "([^"]+)"', setup, re.MULTILINE))
         self.assertEqual(list(offered), list(fe_lang.languages()))
+        self.assertEqual("ShowLanguageDialog=yes" in setup, len(offered) > 1)
         for code, file in offered.items():
             self.assertTrue(file.startswith("compiler:") or (ROOT / file.replace("\\", "/")).is_file(), file)
-            for text in ("SelectLanguageLabel", "StillInstalled"):
+            for text in ("SelectLanguageLabel", "StillInstalled")[len(offered) < 2:]:
                 self.assertRegex(setup, rf"(?m)^{code}\.{text}=\S")
 
 
@@ -1275,7 +1575,8 @@ class Window(unittest.TestCase):
         self.assertEqual(w.tabs.place, ("DHM", "tf"))
         for name, place in (("Keithley_DHM.xlsx", ("DHM", "k4200")), ("PUND_A.dat", ("PUND", "tf")), ("Keithley_PUND.xlsx", ("PUND", "k4200")),
                             ("FM.dat", ("FM", "tf")), ("fatigue/summary.csv", ("FM", "k4200")), ("CV.dat", ("CV", "tf")), ("Keithley_CV.xlsx", ("CV", "k4200")),
-                            ("IV_2636.txt", ("IV", "k2636")), ("IV_4200A.xlsx", ("IV", "k4200")), ("Processed_kinetics.xlsx", ("KIN", "fit"))):
+                            ("IV_2636.txt", ("IV", "k2636")), ("IV_4200A.xlsx", ("IV", "k4200")),
+                            (next(DEMO.glob("*10nA*")).name, ("RV", "loops")), ("Processed_kinetics.xlsx", ("KIN", "fit"))):
             self.open(w, name)
             self.assertEqual(w.tabs.place, place, name)
             self.assertEqual({e.table.path.name for e in w.here()}, {Path(name).name}, name)       # the list shows the files of this tab only
@@ -1324,6 +1625,137 @@ class Window(unittest.TestCase):
         w.tabs.go("FM", "cmp")
         self.assertEqual(self.items(w.fm_show), ["split", "Pr", "2Pr", "Ec"])           # files of different tests together
         np.testing.assert_allclose(next(e for e in w.entries if e.label == "FM").result.cycles[0], 0.1)
+
+    def test_loops_against_the_voltage(self):
+        w = self.window("DHM.dat", "PUND_A.dat")
+        for main, sub in (("DHM", "tf"), ("PUND", "tf"), ("DHM", "cmp")):
+            w.loop_x.setCurrentIndex(0)
+            w.tabs.go(main, sub)
+            self.assertFalse(w.loop_x.isHidden())
+            field = [ax.lines[0].get_xdata() for ax in w.visible_plot().fig.axes]
+            w.loop_x.setCurrentIndex(1)
+            axes = w.visible_plot().fig.axes
+            self.assertEqual({ax.get_xlabel() for ax in axes}, {"V (V)"})
+            for x, ax in zip(field, axes):
+                np.testing.assert_allclose(ax.lines[0].get_xdata(), x * 6, rtol=1e-12)               # 60 nm: 1 MV/cm = 6 V
+            self.assertIn("P–V", (w.quantity if sub == "cmp" else w.show_box).currentText())
+            self.assertEqual([s["name"] for s in w.origin_job()["sheets"]], ["All data P-V", "All data J-V"])
+            self.assertEqual([c[4] for c in w.origin_job()["sheets"][0]["columns"][:2]], ["X", "Y"])
+        self.assertAlmostEqual(np.abs(axes[0].lines[0].get_xdata()).max(), np.abs(w.entries[0].result.V).max(), 6)       # the voltage of the file
+        w.tabs.go("CV", "tf")
+        self.assertTrue(w.loop_x.isHidden())
+        self.assertEqual(self.settings.value("loop_x"), "V")                      # kept for the next start
+
+    def test_tunnel_junctions(self):
+        names = [p.name for p in made_up.files(DEMO) if "10nA" in p.name]
+        w = self.window(*names)
+        self.assertEqual((w.tabs.place, len(w.here()), len(w.shown())), (("RV", "loops"), 3, 1))             # the selected file
+        self.assertTrue(w.files.isColumnHidden(3))                                # the thickness is not needed
+        self.assertEqual({w.files.item(i, 4).text() for i in range(3)}, {"OK"})
+        self.assertEqual((self.items(w.rv_show), self.items(w.rv_loop)), (["R", "logR", "I"], ["all", "last", 1, 2]))
+        lines = lambda: [x for ax in w.visible_plot().fig.axes for x in ax.lines]
+        self.assertEqual((w.loop_label.isHidden(), w.loop_box.isHidden(), len(lines())), (False, True, 2))
+        w.choose(w.rv_loop, 2)
+        self.assertEqual(len(lines()), 1)
+        self.assertEqual(w.table.rowCount(), 6)                                   # always all loops of all files
+        self.assertEqual((w.table.columnWidth(0), w.table.item(0, 0).toolTip()), (220, w.entries[0].label))      # a long name leaves room for the values
+        heads = [w.table.horizontalHeaderItem(c).text() for c in range(w.table.columnCount())]
+        self.assertEqual(heads[2:8], ["V max\n(V)", "V min\n(V)", "R after +V\n(MΩ)", "R after −V\n(MΩ)", "HRS / LRS", "TER\n(%)"])
+        for e in w.entries:
+            e.area = 1000
+        w.recalculate()
+        self.assertEqual(self.items(w.rv_show), ["R", "logR", "RA", "logRA", "I"])
+        self.assertEqual(w.table.horizontalHeaderItem(10).text(), "RA after +V\n(kΩ·cm²)")
+        w.tabs.go("RV", "cmp")
+        w.choose(w.rv_loop, "all")
+        self.assertEqual(len(lines()), 6)
+        self.assertEqual(sorted(w.visible_plot().fig.axes[0].get_legend_handles_labels()[1]), ["1.5V", "1V", "2V"])        # what differs in the names
+        job = w.origin_job()
+        self.assertEqual([s["name"] for s in job["sheets"]], ["All data R-V"])
+        self.assertEqual([c[4] for c in job["sheets"][0]["columns"][:4]], ["X", "Y", "Y", "Y"])
+        self.assertEqual(self.a.different(["A_10nA_2", "A_10nA_3"]), ["A_2", "A_3"])                      # a number alone says nothing
+        self.assertEqual(self.a.different(["A_1V", "B_1V_x"]), ["A_1V", "B_1V_x"])
+        box = self.a.ExportDialog(w)
+        self.assertEqual(set(box.checks), {"origin_xlsx", "origin_txt", "summary", "rv", "grid"})
+        self.open(w, "R_cycles_A.txt", "R_cycles_B.txt")                      # both kinds of files are in one tab, but not in one plot
+        self.assertEqual((w.tabs.place, len(w.here()), len(w.shown())), (("RV", "end"), 2, 1))
+        self.assertTrue(w.geo.isHidden() and w.rv_loop.isHidden() and w.files.isColumnHidden(2))
+        self.assertEqual((self.items(w.rv_show), w.rv_show.currentData(), len(lines())), (["logN", "N", "ratio", "step"], "logN", 2))
+        self.assertEqual([w.table.horizontalHeaderItem(c).text() for c in range(4)], ["Cycles", "HRS\n(MΩ)", "LRS\n(kΩ)", "HRS / LRS"])
+        self.assertEqual(w.table.rowCount(), len(w.current().result.cycles))
+        w.choose(w.rv_show, "ratio")
+        w.tabs.go("RV", "loops")
+        self.assertEqual((w.rv_show.currentData(), len(w.here()), len(lines())), ("R", 3, 2))
+        w.tabs.go("RV", "cmp")
+        self.assertEqual((len(w.here()), self.items(w.rv_show)), (5, ["R", "logR", "RA", "logRA", "I", "logN", "N", "ratio", "step"]))
+        self.assertEqual((w.rv_show.currentData(), len(lines())), ("ratio", 2))                     # the last choice
+        self.assertEqual([s["name"] for s in w.origin_job()["sheets"]], ["All data R-Endurance"])
+        w.choose(w.rv_show, "R")
+        self.assertEqual((len(lines()), w.table.rowCount()), (6, 6))
+        w.tabs.go("KIN", "data")
+        self.assertEqual((w.loop_label.isHidden(), w.rv_loop.isHidden()), (True, True))
+
+    def test_dc_loops(self):
+        d = Path(self.dir.name)
+        files = [made_up.dc_loops(d, f"DCIV-A1-1uA_{top:g}V_0.05_1uA_NPLC-10_Delay-{delay:g}_0", top, .05, loops, delay)
+                 for top, delay, loops in ((1, .2, 4), (1, .05, 4), (1.5, .2, 2))]
+        w = self.window("IV_2636.txt")
+        lines = lambda: [x for ax in w.visible_plot().fig.axes for x in ax.lines]
+        heads = lambda: [w.table.horizontalHeaderItem(c).text() for c in range(w.table.columnCount())]
+        self.assertEqual((w.rv_loop.isHidden(), len(lines()), "Loop" in heads()), (True, 1, False))                 # one sweep
+        self.open(w, *files)
+        self.assertEqual((w.tabs.place, w.current().label, self.items(w.rv_loop)), (("IV", "k2636"), files[0].stem, ["all", "last", 1, 2, 3, 4]))
+        self.assertEqual((w.rv_loop.isHidden(), w.loop_label.isHidden(), len(lines()), len({x.get_color() for x in lines()})), (False, False, 4, 4))
+        self.assertEqual((w.files.item(1, 1).text(), heads()[:2], w.table.rowCount()), ("DC IV, ±1 V", ["Measurement", "Loop"], 1 + 4 + 4 + 2))
+        self.assertEqual([w.table.item(r, 1).text() for r in range(5)], ["1", "1", "2", "3", "4"])
+        w.choose(w.rv_loop, "last")
+        x, = lines()
+        np.testing.assert_array_equal(x.get_xdata(), w.current().result.loops[-1].V)
+        w.tabs.go("IV", "cmp")
+        w.files.selectRow(1)
+        w.entries[0].use = False
+        w.refresh_view()
+        self.assertEqual((len(lines()), w.table.rowCount()), (3, 10))
+        w.choose(w.rv_loop, "all")
+        self.assertEqual((len(lines()), len({x.get_color() for x in lines()})), (10, 3))
+        self.assertEqual(w.visible_plot().fig.axes[0].get_legend_handles_labels()[1], ["1V_Delay-0.2", "1V_Delay-0.05", "1.5V_Delay-0.2"])
+        w.iv_show.setCurrentIndex(w.iv_show.findData("logI"))
+        job = w.origin_job()
+        curves = job["pages"][0]["layers"][0]["curves"]
+        self.assertEqual([c["name"] for c in curves[:5]], ["1V_Delay-0.2", *(f"1V_Delay-0.2, loop {k}" for k in (2, 3, 4)), "1V_Delay-0.05"])
+        self.assertEqual(sum(bool(c["legend"]) for c in curves), 3)
+        self.assertEqual(job["sheets"][0]["columns"][3][:3], ["V", "V", "1V_Delay-0.2, loop 2"])
+        box = self.a.ExportDialog(w)
+        fig = box.iv_figure("logI", self.a.pp.Style())
+        self.assertEqual(len(fig.axes[0].lines), 10)
+        w.choose(w.rv_loop, 3)                                               # the file with two loops has no third one
+        self.assertEqual((len(lines()), len(box.iv_figure("I", self.a.pp.Style()).axes[0].lines)), (2, 2))
+        w.tabs.go("CV", "tf")
+        self.assertTrue(w.rv_loop.isHidden())
+
+    def test_names_that_look_the_same(self):
+        """In a narrow list, long names are cut in the middle. When this makes them equal, only what differs is shown"""
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        a, d = self.a, Path(self.dir.name)
+        names = [f"DCIV-A1-{i}_1V_0.05_NPLC-10_Delay-{t:g}_0" for i in ("1uA", "100nA") for t in (.2, .05)]
+        self.assertEqual(a.short_names(names), ["1uA_Delay-0.2", "1uA_Delay-0.05", "100nA_Delay-0.2", "100nA_Delay-0.05"])
+        self.assertEqual(a.short_names(names[:2]), ["Delay-0.2", "Delay-0.05"])                      # not 0.2 and 0.05
+        self.assertEqual(a.short_names(names[:1]), names[:1])
+        w = self.window(*(made_up.dc_loops(d, n, 1, .05, 1) for n in names))
+
+        def seen(width):
+            out = []
+            for row in range(w.files.rowCount()):
+                o = QStyleOptionViewItem()
+                o.initFrom(w.files)
+                o.rect.setWidth(width)
+                w.names.initStyleOption(o, w.files.model().index(row, 0))
+                out.append(o.text)
+            return out
+        self.assertEqual(seen(2000), names)
+        self.assertEqual(seen(130), ["…" + n for n in a.short_names(names)])
+        self.assertEqual([w.files.item(i, 0).text() for i in range(4)], names)
+        self.assertGreater(w.table.columnWidth(0), 219)
 
     def test_area_and_thickness(self):
         w = self.window("DHM.dat", "Keithley_DHM.xlsx")
@@ -1447,6 +1879,18 @@ class Window(unittest.TestCase):
         w.reset_axes()
         self.assertEqual(g.pages.tabText(2), "Axes")
 
+    def test_english_only(self):
+        import fe_lang
+        if len(fe_lang.OFFERED) > 1:
+            self.skipTest("several languages")
+        w = self.window("DHM.dat")
+        self.settings.setValue("language", "zh")                             # from version 1.13
+        w = self.a.Main(self.settings)
+        self.addCleanup(w.close)
+        w.show()
+        self.assertEqual((w.b_export.text(), w.language_bar.isHidden(), list(w.languages)), ("Export…", True, ["en"]))
+
+    @needs_two_languages
     def test_languages(self):
         """Every note and list in Chinese, and the change of the language keeps files, choices and the tab"""
         import fe_lang

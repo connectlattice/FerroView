@@ -31,7 +31,7 @@
 {\Huge\bfseries FerroView\par}\vspace{5mm}
 {\LARGE User Manual\par}\vspace{4mm}
 {\Large Version \ver\par}\vspace{14mm}
-{\large From tester file to finished figure: PUND, hysteresis, endurance, C--V,\\DC I--V and switching kinetics of ferroelectric capacitors\par}
+{\large From tester file to finished figure: PUND, hysteresis, endurance, C--V,\\DC I--V, tunnel junctions and switching kinetics\par}
 \vfill
 {\large\bfseries Shahbaz Afzal\par}\vspace{2mm}
 PhD student in Professor Changjian LI's group\\
@@ -39,14 +39,22 @@ Department of Materials Science and Engineering\\
 Southern University of Science and Technology (SUSTech), Shenzhen, China\par\vspace{4mm}
 \href{https://connectlattice.net}{connectlattice.net}\quad\textbullet\quad\href{mailto:shahbazafzal2216@gmail.com}{shahbazafzal2216@gmail.com}\par\vspace{4mm}
 \when\par\vspace{12mm}
+{\small All pictures show made-up curves, not measured data. The program itself contains no data.\\Words in \ui{bold sans serif} are buttons, menus and fields in the program.\par}
 \end{titlepage}
 \setcounter{page}{2}
-{\footnotesize\tight\renewcommand{\baselinestretch}{0.88}\selectfont\tableofcontents}
-\vspace{4mm}
-\noindent All pictures show made-up curves, not measured data. The program itself contains no data. Words in \ui{bold sans serif} are buttons, menus and fields in the program.
+{\footnotesize\tight\renewcommand{\baselinestretch}{0.83}\selectfont\tableofcontents}
 \clearpage
 \needspace{8\baselineskip}
-\section{What is new in version 1.13}\label{new}
+\section{What is new in version 1.14}\label{new}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.13\linewidth}@{}}
+  \textbf{Topic} & \textbf{What changed} & \textbf{Read more} \\ \midrule
+  Tab \ui{R--V} & Resistance of ferroelectric tunnel junctions: loops with both resistance states, TER and the switching voltages, and the endurance of both states. FerroView finds the columns of the files by itself. & Section~\ref{rv} \\
+  P--V and J--V & A list above the plots of DHM and PUND draws the loops against the voltage instead of the field. & Section~\ref{loops} \\
+  DC IV & Every loop of a file is drawn by itself. Files of the Keithley 2636 that also hold the time are read correctly. J--V, linear and log. & Section~\ref{iv} \\
+  Language & FerroView is in English only. Versions 1.12 and 1.13 also have Chinese. & -- \\
+\end{tab}
+
+\subsection{New in version 1.13}
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.13\linewidth}@{}}
   \textbf{Topic} & \textbf{What changed} & \textbf{Read more} \\ \midrule
   Graph properties & A new icon behind the magnifier, in every tab. The window has three tabs: \ui{Lines and symbols}, \ui{Colors} and \ui{Axes}. The button \emph{Axes\ldots{}} and the row with the colors are gone, so the plots are larger. & Section~\ref{look} \\
@@ -66,7 +74,6 @@ Southern University of Science and Technology (SUSTech), Shenzhen, China\par\vsp
   FM-Endurance & New name of the tab \emph{Endurance}. The state before cycling (0 cycles) is drawn at 0.1, as on the TF3000. $P_{\mathrm{r}}^{\pm}$, $2P_{\mathrm{r}}$ and $2P_{\mathrm{r}}$ (C~$-$~B) can be plotted against the cycles. & Section~\ref{fm} \\
   C--V & Files of the capacitance unit of a Keithley 4200A. The small signal is shown in the file list. $d_{33}$ appears only when the tester really measured it. & Section~\ref{cv} \\
   Kinetics & Three sub-tabs: \ui{Data}, \ui{Fitting} and \ui{Compare}. The processed curves go to \ui{Fitting} by themselves. Every fitted curve can be saved as a file of its own, and the saved files can be plotted together. & Sections~\ref{kin}, \ref{fit}, \ref{kincmp} \\
-  Language & English and Chinese. Choose it in the installer, and change it with one click at the right end of the menu bar. & Section~\ref{language} \\
   Updates & A message tells you when a new version is on GitHub. & Section~\ref{update} \\
   Colors & The palette \ui{Nature (NPG)} with ten colors as in figures of Nature journals. & Section~\ref{colors} \\
 \end{tab}
@@ -85,11 +92,8 @@ You need 64-bit Windows 10 or 11. Python and an administrator password are not n
 \begin{enumerate}
   \item Open \href{https://github.com/connectlattice/FerroView/releases}{github.com/connectlattice/FerroView/releases}.
   \item Under \textbf{Assets}, download the file that ends in \code{\_Setup.exe}.
-  \item Start it and choose the language in the drop-down list (Figure~\ref{fig:setup}). The steps of the installation and FerroView itself are then in this language.
-  \item Follow the steps. The Start menu, and the desktop if you tick it, then have an icon with the version, such as \emph{FerroView \ver}.
+  \item Start it and follow the steps. The Start menu, and the desktop if you tick it, then have an icon with the version, such as \emph{FerroView \ver}.
 \end{enumerate}
-
-\shot{0.50}{../../assets/setup_language}{The first window of the installer. It can look a little different on your computer.\label{fig:setup}}
 
 \begin{hint}
 \textbf{Windows shows a blue warning?} The program is not signed, so Windows does not know it. Download it only from the page above, then choose \ui{More info} and \ui{Run anyway}.
@@ -146,7 +150,6 @@ Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarro
   9 & Notes & What you should know about the selected file. \\
   10 & Results & \ui{Copy table} copies all values for Origin or Excel. \\
   11 & Export\ldots{} & Saves figures and data of the ticked rows. \ui{Open in Origin} is next to it. \\
-  12 & Language & English or Chinese. \\
 \end{tab}
 
 \subsection{The four words in the Status column}
@@ -167,12 +170,13 @@ Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarro
   \ui{FM-Endurance} & \ui{TF3000}, \ui{Keithley 4200-SCS}, \ui{Compare} & Values against the number of cycles \\
   \ui{C--V} & \ui{TF3000}, \ui{Keithley 4200-SCS}, \ui{Compare} & Capacitance, permittivity and $\tan\delta$ \\
   \ui{DC IV} & \ui{Keithley 2636}, \ui{Keithley 4200-SCS}, \ui{Compare} & Leakage and breakdown \\
+  \ui{R--V} & \ui{Loops}, \ui{Endurance}, \ui{Compare} & Resistance of ferroelectric tunnel junctions \\
   \ui{Kinetics} & \ui{Data}, \ui{Fitting}, \ui{Compare} & Switching kinetics of the Keithley 4200A \\
 \end{tab}
 \begin{itemize}
-  \item \textbf{The sub-tab of an instrument} shows the selected file. \textbf{Compare} plots all ticked files of this kind together, also from different instruments.
+  \item \textbf{The sub-tabs of the instruments}, and \ui{Loops} and \ui{Endurance}, show the selected file. \textbf{Compare} plots all ticked files of this kind together, also from different instruments.
   \item \textbf{The selected tab stays.} FerroView changes it only when you open a new file, to show you this file.
-  \item \textbf{The file list} belongs to the tab. Files of other tabs are still open, but they are not listed. \ui{Apply to all}, \ui{Export\ldots{}} and \ui{Remove all from this list} also use only the files in the list.
+  \item \textbf{The file list} belongs to the tab. Files of other tabs are still open, but they are not listed. \ui{Apply to all}, \ui{Export\ldots{}} and \ui{Remove all from this list} also use only the files in the list. When long file names would look the same in the narrow column, it shows only the parts that differ.
   \item \textbf{The lists above the plot} change with the files. For example, \emph{C~$-$~B} appears only for FM-DHM files of the Keithley, and a comparison of different endurance tests offers only $P_{\mathrm{r}}$, $2P_{\mathrm{r}}$ and $E_{\mathrm{c}}$, because these mean the same in every test.
 \end{itemize}
 
@@ -190,6 +194,7 @@ Open files with \ui{Open files}, open a whole folder with \ui{Import $\rightarro
   Keithley 4200A & custom fatigue test FM-DHM (Section~\ref{fmdhm}) & export folder with \code{.csv} files, or Excel & thickness \\
   Keithley 4200A & C--V & Excel or text & area, thickness \\
   Keithley 2636, 4200A and others & DC I--V & Excel, \code{.csv} or text & area, thickness \\
+  Keithley 2636 and others & R--V loops and endurance of tunnel junctions & text, \code{.csv} or Excel (Section~\ref{rvfiles}) & area, only for $RA$ \\
   Keithley 4200A & switching kinetics & Excel, split into text files first (Section~\ref{kin}) & waveform, write voltage, area \\
 \end{tab}
 
@@ -243,7 +248,7 @@ A note below the plot shows both numbers, that of the file and yours. \ui{Use fi
 
 \needspace{8\baselineskip}
 \section{DHM: hysteresis loops}\label{loops}
-Open the tab \ui{DHM} and the sub-tab of your instrument. Click a file to see its loop. Under \ui{Show} you choose P--E and J--E as two plots, one plot with two axes, or only one of them. \ui{V, I and P against time} shows voltage, current and polarization of this loop against time.
+Open the tab \ui{DHM} and the sub-tab of your instrument. Click a file to see its loop. Under \ui{Show} you choose P--E and J--E as two plots, one plot with two axes, or only one of them. The list beside it draws them against the field, or against the voltage (P--V and J--V); this also works for PUND. \ui{V, I and P against time} shows voltage, current and polarization of this loop against time.
 
 \shot{0.80}{dhm}{An FM-DHM file of the Keithley: the loops A and C joined.}
 
@@ -361,12 +366,53 @@ FerroView looks for columns with voltage and current and ignores everything else
 
 \shot{0.95}{iv}{Two made-up sweeps, one with both polarities and one with positive voltage only.}
 \begin{itemize}
-  \item \textbf{J and E} need the electrode area and the film thickness (Section~\ref{area}). Until you enter them, the plot shows $I$--$V$.
-  \item \textbf{Show} has $|J|$--$E$ and $|I|$--$V$ on a log scale, $J$--$E$, $I$--$V$, and both scales side by side.
+  \item \textbf{J} needs the electrode area and \textbf{E} the film thickness (Section~\ref{area}). Without them, the plot shows $I$--$V$; with the area alone, it shows $J$--$V$.
+  \item \textbf{Show} has $J$--$E$, $J$--$V$ and $I$--$V$, each on a linear or a log scale, or both scales side by side.
   \item \textbf{The table} lists the values at the highest and lowest voltage, and $|J|$ at the field that you type under \ui{List |J| at}, where the sweep passes it for the first time.
   \item \textbf{A note appears} if the current stays at one value, which is probably the compliance limit, or if it jumps, which can be switching or a breakdown.
-  \item \textbf{Files without column names}, as from the Keithley 2636, need the voltage in the first column and the current in the second.
+  \item \textbf{Files without column names.} The text files of our LabVIEW program for the Keithley 2636 end their first line with a remark such as \code{IV data: Time(s), Voltage(V), Current(A)}. FerroView reads it, so the time may be in the file or not. Other files need the voltage in the first column and the current in the second.
 \end{itemize}
+
+\subsection{Several loops in one file}
+When the voltage goes 0 $\rightarrow$ + $\rightarrow$ $-$ $\rightarrow$ 0 several times, every loop has its own color. The list \ui{Loop} shows all loops, the last one, or a single one. The table has one row for every loop. In \ui{Compare}, all loops of a file have the color of the file.
+
+\shot{0.95}{ivloops}{Three loops of a made-up thin film, one after the other.}
+
+\section{R--V: tunnel junctions}\label{rv}
+In a ferroelectric tunnel junction (FTJ), the resistance depends on the direction of the polarization~\cite{zhuravlev,garcia}. After every write pulse, the current is read at a small voltage that does not switch the film. The tab \ui{R--V} has three sub-tabs. \ui{Loops} and \ui{Endurance} show the selected file. \ui{Compare} plots all ticked files together; the list \ui{Show} decides whether you see R--V loops or the endurance. The legend then shows only the parts of the file names that differ.
+
+\subsection{Loops}
+When the write voltage goes up and down, the resistance makes a loop~\cite{wei,sulzbach}. Every loop has its own color.
+
+\shot{0.95}{rv}{Two R--V loops of a made-up tunnel junction. The state before the first pulse is not known, so the first loop begins between the two states.}
+\begin{itemize}
+  \item \textbf{Loop:} all loops, the last one, or a single one. The table always lists all of them.
+  \item \textbf{Show:} $R$ on a linear or a log scale, the read current, and $RA$, the resistance times the area. Only $RA$ needs the electrode area. The thickness is not needed.
+  \item \textbf{A note} tells which polarity sets the low resistance. It warns you when both states are hardly different, and tells you when the write pulses in the file are not equally long.
+\end{itemize}
+
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+  \textbf{In the table} & \textbf{Meaning} \\ \midrule
+  R after +V, R after $-$V & The resistance after the positive and after the negative pulses: the median of the reads on the way back from the highest, or the lowest, write voltage to 0~V \\
+  HRS / LRS & High resistance state divided by low resistance state \\
+  TER & Tunnel electroresistance (Section~\ref{tercalc}) \\
+  V switch +, V switch $-$ & Write voltage at which $R$ passes the middle between both states on a log scale. A dash means that there is no clear step. This is usual for \emph{V switch +} in the first loop. \\
+\end{tab}
+
+\subsection{Endurance}
+\shot{0.95}{rcycles}{Both states of two made-up junctions against the cycles. Filled symbols: high resistance, open symbols: low resistance.}
+
+\ui{Show} has $R$ of both states against the cycles, on a log or a linear scale, the ratio HRS~/~LRS, and $R$ from state to state. For a linear axis of the cycles, use \ui{Graph properties $\rightarrow$ Axes}. A note says after how many cycles the ratio is less than half of its first value.
+
+\subsection{Files}\label{rvfiles}
+FerroView reads the text files (\code{.txt}) of our LabVIEW program for the Keithley 2636, and other tables as text or Excel. It finds by itself which column holds the cycles, $R$, the current and the voltages:
+\begin{enumerate}
+  \item \textbf{From names above the columns}, in English or Chinese, for example \code{Cycles}, \code{HRS (Ohm)} and \code{LRS (Ohm)}, \code{Write voltage (V)} and \code{Resistance (MOhm)}, or \zh{循环次数} and \zh{电阻}\code{(Ohm)}. Units are used.
+  \item \textbf{From the remark} at the end of the first line. There, the program writes what the columns are:\\ \zh{RV测试数据，时间(s)，输出电压(V)；时间(s)，输出电压(V)，测试电流(A)}
+  \item \textbf{From the numbers}, if there are no names: the column that counts up holds the cycles, and large positive numbers are $R$. If $R$ goes back and forth from row to row, the rows are the two states.
+\end{enumerate}
+
+If a file holds the current and not $R$, FerroView also needs the read voltage. It takes it from the waveform in the file, from a column, or from the file name. There, it is the smallest voltage, for example \code{\_-0.1V\_}.
 
 \needspace{8\baselineskip}
 \section{Switching kinetics}\label{kin}
@@ -497,7 +543,7 @@ Click the icon behind the magnifier, or press Ctrl+G. The icon is there in every
 
 \shot{0.33}{symbols}{The table of symbols.\label{fig:symbols}}
 
-Every kind of plot keeps its own settings: hysteresis loops, plots against time, FM-Endurance, C--V, DC IV and kinetics. They are kept for the next start. When a tab shows several kinds of plots, choose one under \ui{Plot}.
+Every kind of plot keeps its own settings: hysteresis loops, plots against time, FM-Endurance, C--V, DC IV, R--V and kinetics. They are kept for the next start. When a tab shows several kinds of plots, choose one under \ui{Plot}.
 
 When two quantities have the same color, the second one has open symbols, for example $P_{\mathrm{r}}^{-}$ beside $P_{\mathrm{r}}^{+}$. If you choose an open symbol, the second one is filled. In \ui{Fitting}, your data are always symbols and the fits always solid lines.
 
@@ -610,6 +656,14 @@ An offset, and leakage that is equal in both loops, cancel. Leakage that depends
   P_\mathrm{r}^{-} = \frac{\mathrm{N}-\mathrm{D}}{2A}.
 \end{equation}
 
+\subsection{Tunnel electroresistance}\label{tercalc}
+\begin{equation}
+  R = \frac{V_\mathrm{read}}{I_\mathrm{read}}, \qquad \mathrm{TER} = \frac{R_\mathrm{HRS}-R_\mathrm{LRS}}{R_\mathrm{LRS}}\times 100~\%, \qquad RA = R\cdot A .
+\end{equation}
+The switching voltage is the write voltage where $R=\sqrt{R_\mathrm{HRS}\,R_\mathrm{LRS}}$. FerroView takes it at the step that fits the reads best between one turning point of the write voltage and the next. If more than a third of the reads before or after this step are in the wrong state, no value is given.
+
+Papers also use the ratio $R_\mathrm{HRS}/R_\mathrm{LRS}$~\cite{wei}, or give the electroresistance the sign of the polarity~\cite{sulzbach}. Say in your paper which definition you use, and at which voltage you read.
+
 \subsection{Switching kinetics}
 \begin{equation}
   \Delta Q = \int \left(I_\text{Read 1}-I_\text{Read 2}\right)\mathrm{d}t, \qquad P_\mathrm{sw} = \frac{\Delta Q}{A}.
@@ -652,20 +706,6 @@ For $\tau_\mathrm{peak}\ll\bar t_\mathrm{imp}$ the model becomes KAI with $n=2$.
 All fits minimize the sum of the squared differences with the Levenberg--Marquardt method~\cite{marquardt}.
 
 \needspace{8\baselineskip}
-\section{Language}\label{language}
-Click \ui{English} or \ui{\zh{中文}} at the right end of the menu bar. The window changes at once, with the same files, settings and tab. FerroView remembers your choice. At the first start it takes the language that you chose in the installer. The portable version takes the language of Windows: Chinese on a Chinese computer, otherwise English.
-
-When you install a new version, the installer asks for the language again. If you only press \ui{OK}, FerroView keeps the language that it has.
-
-\shot{0.80}{chinese}{The same window in Chinese.}
-\begin{itemize}
-  \item \textbf{In both languages:} menus, tabs, buttons, lists, notes and messages, and the user guide in the program (\ui{Help $\rightarrow$ User guide}).
-  \item \textbf{Always in English:} axis labels, legends, exported files and graphs in Origin. So the figures of all users look the same and are ready for a paper.
-\end{itemize}
-
-\textbf{Correct a translation, or add a language.} All texts are in one table, \code{languages.csv}, with one column for every language. It can be edited in Excel; save it again as \emph{CSV UTF-8}. Parts such as \code{\{0\}} stand for numbers and names and must stay. A new language is one more column.
-
-\needspace{8\baselineskip}
 \section{Problems and solutions}\label{help}
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
   \textbf{What you see} & \textbf{What to do} \\ \midrule
@@ -699,7 +739,7 @@ Choose \ui{Help $\rightarrow$ Report a problem}, or write to \href{mailto:shahba
   Ctrl+Shift+O & Open a folder \\
   Ctrl+S & Export \\
   Ctrl+Shift+G & Open the visible plot in Origin \\
-  Ctrl+1 to Ctrl+7 & All, DHM, PUND, FM-Endurance, C--V, DC IV, Kinetics \\
+  Ctrl+1 to Ctrl+8 & All, DHM, PUND, FM-Endurance, C--V, DC IV, R--V, Kinetics \\
   Ctrl+Tab & Next sub-tab \\
   Ctrl+G & Graph properties: lines, symbols, colors and axes \\
   Ctrl+Shift+A & Axes \\
@@ -722,9 +762,10 @@ FerroView is free software under the GNU General Public License, version 3. It c
 
 FerroView is independent software, not a product of aixACCT Systems or Keithley.
 
+\clearpage
 \phantomsection\addcontentsline{toc}{section}{Bibliography}
 \renewcommand{\refname}{Bibliography}
-\begin{thebibliography}{99}
+\begin{thebibliography}{99}\small\setlength{\itemsep}{2pt}
 \bibitem{kolmogorov} A. N. Kolmogorov, On the statistical theory of the crystallization of metals (in Russian), \emph{Izv. Akad. Nauk SSSR, Ser. Mat.} \textbf{3}, 355 (1937).
 \bibitem{avrami} M. Avrami, Kinetics of phase change. I. General theory, \emph{J. Chem. Phys.} \textbf{7}, 1103 (1939). \doi{10.1063/1.1750380}
 \bibitem{ishibashi} Y. Ishibashi, Y. Takagi, Note on ferroelectric domain switching, \emph{J. Phys. Soc. Jpn.} \textbf{31}, 506 (1971). \doi{10.1143/JPSJ.31.506}
@@ -737,5 +778,9 @@ FerroView is independent software, not a product of aixACCT Systems or Keithley.
 \bibitem{liang} Y. Liang, P. Kezer, J. T. Heron, Historical foundation and practical guideline for ferroelectric switching kinetic studies, \href{https://arxiv.org/abs/2604.05328}{arXiv:2604.05328} (2026).
 \bibitem{scott} J. F. Scott, L. Kammerdiner, M. Parris, S. Traynor, V. Ottenbacher, A. Shawabkeh, W. F. Oliver, Switching kinetics of lead zirconate titanate submicron thin-film memories, \emph{J. Appl. Phys.} \textbf{64}, 787 (1988). \doi{10.1063/1.341925}
 \bibitem{marquardt} D. W. Marquardt, An algorithm for least-squares estimation of nonlinear parameters, \emph{J. Soc. Ind. Appl. Math.} \textbf{11}, 431 (1963). \doi{10.1137/0111030}
+\bibitem{zhuravlev} M. Ye. Zhuravlev, R. F. Sabirianov, S. S. Jaswal, E. Y. Tsymbal, Giant electroresistance in ferroelectric tunnel junctions, \emph{Phys. Rev. Lett.} \textbf{94}, 246802 (2005). \doi{10.1103/PhysRevLett.94.246802}
+\bibitem{garcia} V. Garcia, M. Bibes, Ferroelectric tunnel junctions for information storage and processing, \emph{Nat. Commun.} \textbf{5}, 4289 (2014). \doi{10.1038/ncomms5289}
+\bibitem{wei} Y. Wei, S. Matzen, T. Maroutian, G. Agnus, M. Salverda, P. Nukala, Q. Chen, J. Ye, P. Lecoeur, B. Noheda, Magnetic tunnel junctions based on ferroelectric Hf$_{0.5}$Zr$_{0.5}$O$_2$ tunnel barriers, \emph{Phys. Rev. Appl.} \textbf{12}, 031001 (2019). \doi{10.1103/PhysRevApplied.12.031001}
+\bibitem{sulzbach} M. Cervo Sulzbach, S. Estand\'ia, X. Long, J. Lyu, N. Dix, J. G\`azquez, M. F. Chisholm, F. S\'anchez, I. Fina, J. Fontcuberta, Unraveling ferroelectric polarization and ionic contributions to electroresistance in epitaxial Hf$_{0.5}$Zr$_{0.5}$O$_2$ tunnel junctions, \emph{Adv. Electron. Mater.} \textbf{6}, 1900852 (2020). \doi{10.1002/aelm.201900852}
 \end{thebibliography}
 \end{document}

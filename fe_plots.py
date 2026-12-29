@@ -19,6 +19,7 @@ from matplotlib.transforms import Affine2D
 
 from fe_colors import PALETTES, curve_colors
 import fe_fit as ff
+import fe_rv as fr
 import fe_iv as iv
 import fe_kinetics as fk
 import fe_split as ks
@@ -79,6 +80,7 @@ class Mark:
 
 # kind of plot: its usual look
 MARKS = {"loop": Mark(), "time": Mark(size=3), "fm": Mark("both", size=5, every=1), "cv": Mark("both", size=3, every=1), "iv": Mark(),
+         "rv": Mark("both", size=3, every=1), "rc": Mark("both", size=4, every=1),
          "kin": Mark("both", size=5, every=1), "fit": Mark("scatter", every=1), "fwhm": Mark("both", size=5, each=True, every=1)}
 
 
@@ -99,6 +101,7 @@ class Style:
     b_color: str = BLUE       # U (or D) pulse
     tan_log: bool = False     # tan δ on a log scale
     cv_x: str = "V"           # C-V plots against "V" or "E"
+    loop_x: str = "E"         # hysteresis and PUND loops against "E" or "V"
     axes: dict = _field(default_factory=dict)      # axis name: Axis
     marks: dict = _field(default_factory=dict)     # kind of plot: Mark, only those the user has changed
     small: float = 1          # symbols of the small plots on the screen, compared with their size in points
@@ -284,6 +287,13 @@ def _curve(ax, x, y, st, kind, look, i=0, pair=False, lw=1.0, only="", **more):
     return line
 
 
+def _loop_x(st):
+    """(function that turns the field of a loop into x, name of the axis, key and unit for _apply)"""
+    if st.loop_x == "V":
+        return lambda r, E: E * r.thickness_nm / 10, "V (V)", "loop_V", "V"
+    return lambda r, E: E, LAB_E, "E", "MV/cm"
+
+
 def draw_loop(ax, r, st: Style, show="both", own=None):
     """P-E and/or J-E of one measurement. Both zeros sit at the same height. own: see Style.mark"""
     compact = st.width_mm < 120 and st.label_pt > 14
@@ -291,9 +301,11 @@ def draw_loop(ax, r, st: Style, show="both", own=None):
 
     log = _is_log(st, "J")
     lab_j = "|J| (A/cm²)" if log else LAB_J
+    to_x, lab_x, key, unit = _loop_x(st)
+    x1, x2 = to_x(r, r.E_pos), to_x(r, r.E_neg)
 
     def plot(a, y1, y2, color):
-        for x, y in ((r.E_pos, y1), (r.E_neg, y2)):
+        for x, y in ((x1, y1), (x2, y2)):
             _curve(a, x, y, st, "loop", (color, "-", own or {}), gid="loop")
         _symmetric(a, y1, y2)
 
@@ -308,17 +320,17 @@ def draw_loop(ax, r, st: Style, show="both", own=None):
         _apply(a, "y", "J", "A/cm²", st)
 
     if show == "J":
-        current(ax, LAB_E, INK)
+        current(ax, lab_x, INK)
     else:
         plot(ax, r.P_pos, r.P_neg, st.p_color)
-        _dress(ax, st, LAB_E, LAB_P, st.p_color if show == "both" else INK, nx=n + 1, ny=n + 1)
+        _dress(ax, st, lab_x, LAB_P, st.p_color if show == "both" else INK, nx=n + 1, ny=n + 1)
         _apply(ax, "y", "P", "µC/cm²", st)
         if show == "both":
             ax2 = ax.twinx()
             current(ax2, "", st.j_color)
             ax2.yaxis.set_label_position("right")
-    _symmetric(ax, r.E_pos, r.E_neg, axis="x", pad=1.05)
-    _apply(ax, "x", "E", "MV/cm", st)
+    _symmetric(ax, x1, x2, axis="x", pad=1.05)
+    _apply(ax, "x", key, unit, st)
 
 
 def draw_overlay(ax, items, st: Style, quantity="P", looks=None):
@@ -335,20 +347,22 @@ def draw_overlay(ax, items, st: Style, quantity="P", looks=None):
         _apply(a, "y", name, "A/cm²" if name == "J" else "µC/cm²", st)
 
     main = "J" if quantity == "J" else "P"
+    to_x, lab_x, key, unit = _loop_x(st)
     ys, xs = [], []
     for i, (label, r) in enumerate(items):
         y1, y2 = (r.P_pos, r.P_neg) if main == "P" else (f(r.J_pos), f(r.J_neg))
-        for x, y, name in ((r.E_pos, y1, {"label": label}), (r.E_neg, y2, {})):
+        x1, x2 = to_x(r, r.E_pos), to_x(r, r.E_neg)
+        for x, y, name in ((x1, y1, {"label": label}), (x2, y2, {})):
             _curve(ax, x, y, st, "loop", looks[i], i, gid=f"loop{i}", **name)
         ys += [y1, y2]
-        xs += [r.E_pos, r.E_neg]
+        xs += [x1, x2]
     _symmetric(ax, *ys)
-    _dress(ax, st, LAB_E, lab_j if main == "J" else LAB_P, nx=n, ny=n)
+    _dress(ax, st, lab_x, lab_j if main == "J" else LAB_P, nx=n, ny=n)
     limits(ax, main, ys)
     if quantity == "both":          # P solid on the left, J dashed on the right, one color per file. Symbols: filled and open
         ax2 = ax.twinx()
         for i, (label, r) in enumerate(items):
-            for x, y in ((r.E_pos, r.J_pos), (r.E_neg, r.J_neg)):
+            for x, y in ((to_x(r, r.E_pos), r.J_pos), (to_x(r, r.E_neg), r.J_neg)):
                 _curve(ax2, x, f(y), st, "loop", (looks[i][0], DASHES, *looks[i][2:]), i, True, 0.75, label=f"_{label}", gid=f"loop{i}")
         js = [r.J for _, r in items]
         _symmetric(ax2, *js)
@@ -358,7 +372,7 @@ def draw_overlay(ax, items, st: Style, quantity="P", looks=None):
         limits(ax2, "J", js)
         ax2.yaxis.set_label_position("right")
     _symmetric(ax, *xs, axis="x", pad=1.05)
-    _apply(ax, "x", "E", "MV/cm", st)
+    _apply(ax, "x", key, unit, st)
 
 
 def _text_width(text, size):
@@ -620,18 +634,31 @@ def draw_waveform(ax, runs, st: Style, field="V", channel="both", from_zero=Fals
     _apply(ax, "y", f"kin_w{field}", uy, st, fy)
 
 
-def draw_iv(ax, items, st: Style, view="logJ", looks=None):
-    """DC sweeps. items: [(legend text, fe_iv.IV), ...]"""
+def _loops_of(items, loop, there):
+    """[(number of the file, legend text, result, loop, name of the curve), ...] of the loops that are shown. One file: the legend names
+    the loops, at most eight of them. Several files: it names the files. A name that begins with _ is not in the legend.
+    there: does this loop have values for the plot?"""
+    shown = [(i, label, r, x) for i, (label, r) in enumerate(items) for x in iv.pick(r, loop) if there(r, x)]
+    one, out = len(items) == 1, []
+    named = set(np.unique(np.linspace(0, len(shown) - 1, min(len(shown), 8)).round().astype(int))) if shown else set()
+    for k, (i, label, r, x) in enumerate(shown):
+        name = (f"Loop {x.number}" if len(shown) > 1 else label) if one else label
+        out.append((i, label, r, x, name if (k in named if one else not out or i != out[-1][0]) else f"_{name}" + (f", loop {x.number}" if not one else "")))
+    return out
+
+
+def draw_iv(ax, items, st: Style, view="logJ", looks=None, loop="all"):
+    """DC sweeps. items: [(legend text, fe_iv.IV), ...], loop: see fe_iv.pick
+    One file: a curve for every loop, looks: one for every loop. Several files: one color for every file"""
     _, _, lab, unit, x_is, log = next(v for v in iv.VIEWS if v[0] == view)
-    looks = looks or curve_colors(PALETTES["Default"], len(items))
-    n, xs, ys = 4 if st.label_pt > 14 else 6, [], []
-    for i, ((label, r), look) in enumerate(zip(items, looks)):
-        if (xy := iv.series(r, view)) is None:
-            continue
-        x, y = xy
+    looks = looks or curve_colors(PALETTES["Default"], len(items[0][1].loops) if len(items) == 1 else len(items))
+    n, xs, ys = 4 if st.label_pt > 14 else 7, [], []
+    for i, _, _, part, name in _loops_of(items, loop, lambda r, part: iv.series(part, view) is not None):
+        x, y = iv.series(part, view)
         if log:                                      # the current goes through 0 there: a gap instead of a spike to nowhere
             y = np.where(y > 0, y, np.nan)
-        _curve(ax, x, y, st, "iv", look, i, label=label)
+        at = part.number - 1 if len(items) == 1 else i
+        _curve(ax, x, y, st, "iv", looks[at % len(looks)], at, label=name)
         xs.append(x), ys.append(y[np.isfinite(y)])
     _dress(ax, st, "V (V)" if x_is == "V" else LAB_E, f"{lab} ({unit})", nx=n, ny=n)
     if xs:
@@ -652,8 +679,105 @@ def draw_iv(ax, items, st: Style, view="logJ", looks=None):
     _apply(ax, "y", f"iv_{view}", unit, st)
 
 
-def iv_figure(items, st: Style, view="logJ", looks=None) -> Figure:
-    return _single(st, lambda ax: draw_iv(ax, items, st, view, looks))
+def iv_figure(items, st: Style, view="logJ", looks=None, loop="all") -> Figure:
+    return _single(st, lambda ax: draw_iv(ax, items, st, view, looks, loop))
+
+
+def _y_range(ax, y, st, log, n):
+    """The y axis from a little below the lowest to a little above the highest value"""
+    y = y[np.isfinite(y)]
+    lo, hi = y.min(), y.max()
+    if not log:
+        ax.set_ylim(lo - 0.08 * (hi - lo or abs(hi)), hi + 0.08 * (hi - lo or abs(hi)))
+        return
+    _log(ax, "y")
+    room = max((hi / lo) ** 0.1, 1.1)
+    a, b = np.log10(lo / room), np.log10(hi * room)
+    if np.floor(b) - np.ceil(a) < 1:                                    # fewer than two powers of ten to write at the axis: whole decades
+        a, b = np.floor(a), np.ceil(b)
+        b += 0.04 * (b - a)                                             # room for the uppermost number
+    ax.set_ylim(10 ** a, 10 ** b)
+    ax.yaxis.set_major_locator(LogLocator(numticks=n + 2))
+    ax.tick_params(axis="y", which="major", direction="in", width=st.frame_lw * 0.75, length=max(3, st.tick_pt * 0.35), labelsize=st.tick_pt)
+    ax.tick_params(axis="y", which="minor", direction="in", width=st.frame_lw * 0.5, length=max(2, st.tick_pt * 0.2), labelsize=st.tick_pt)
+
+
+def draw_rv(ax, items, st: Style, view="R", looks=None, loop="all"):
+    """R-V loops of tunnel junctions. items: [(legend text, fe_rv.RV), ...], loop: see fe_rv.pick
+    One file: a curve for every loop, looks: one for every loop. Several files: one color for every file"""
+    _, _, lab, unit, log = next(v for v in fr.VIEWS if v[0] == view)
+    shown = _loops_of(items, loop, lambda r, x: fr.series(r, x, view) is not None)
+    one = len(items) == 1
+    looks = looks or curve_colors(PALETTES["Default"], len(items[0][1].loops) if one else len(items))
+    ys = [fr.series(r, x, view) for _, _, r, x, _ in shown]
+    y = np.concatenate(ys) if ys else np.array([])
+    f, pre = fr.ohms(y) if view != "I" and not log else (1.0, "")      # a log axis has powers of ten and needs no kΩ or MΩ
+    if view == "I" and y.size:
+        f, unit = (1e12, "pA") if np.nanmax(y) < 1e-10 else _current_unit(y)
+    for (i, _, _, x, name), v in zip(shown, ys):
+        at = x.number - 1 if one else i
+        _curve(ax, x.V, v * f, st, "rv", looks[at % len(looks)], at, label=name)
+    n = 4 if st.label_pt > 14 else 6
+    _dress(ax, st, "Write voltage (V)", f"{lab} ({pre}{unit})", nx=n if n == 4 else 7, ny=n)
+    if shown:
+        lo, hi = min(x.V.min() for *_, x, _ in shown), max(x.V.max() for *_, x, _ in shown)
+        ax.set_xlim(lo - 0.04 * (hi - lo), hi + 0.04 * (hi - lo))
+        _y_range(ax, y * f, st, log, n)
+    _apply(ax, "x", "rv_V", "V", st)
+    _apply(ax, "y", f"rv_{view}", pre + unit, st, f)
+
+
+def rv_figure(items, st: Style, view="R", looks=None, loop="all") -> Figure:
+    return _single(st, lambda ax: draw_rv(ax, items, st, view, looks, loop))
+
+
+def draw_rc(ax, items, st: Style, view="logN", looks=None):
+    """Resistance of a tunnel junction against the cycles. items: [(legend text, fe_rv.Cycling), ...]
+    One file: a color for each state, looks: one for each state. Several files: a color for every file, open symbols for the second state"""
+    _, _, lab, unit, log = next(v for v in fr.CYCLES if v[0] == view)
+    one = len(items) == 1
+    looks = looks or curve_colors(PALETTES["Default"], 2 if one else len(items))
+    linear = view == "step" or bool(st.axes.get("rc_N") and st.axes["rc_N"].alt)
+    all_ = [r.ratio for _, r in items] if view == "ratio" else [x for _, r in items for x in r.R]
+    y = np.concatenate(all_) if all_ else np.array([])
+    y = y[np.isfinite(y)]
+    if log is None:                                                     # HRS / LRS: a log axis only when it falls or rises much
+        log = bool(y.size and y.max() > 20 * y.min())
+    f, pre = fr.ohms(y) if unit and not log else (1.0, "")
+    xs = []
+    for i, (label, r) in enumerate(items):
+        n = r.cycles if linear else np.where(r.cycles > 0, r.cycles, 0.1)          # 0 cycles stands at 0.1 on the log axis
+        if view == "ratio":
+            curves = [(n, r.ratio, label, False)]
+        elif view == "step":                                            # one state after the other, joined by the line
+            curves = [(np.column_stack([r.cycles, r.cycles + 0.5]).ravel(), np.column_stack(r.R).ravel(), label, False)]
+        else:
+            curves = [(n, v, name.removeprefix("R ") if one else label, k > 0) for k, (name, v) in enumerate(r.states)]
+        for k, (x, v, name, second) in enumerate(curves):
+            ok = np.isfinite(v)
+            if not ok.any():
+                continue
+            look = looks[k % len(looks)] if one else looks[i]
+            _curve(ax, x[ok], v[ok] * f, st, "rc", look, k if one else i, second and not one, label=f"_{name}, {r.states[k][0]}" if second and not one else name)
+            xs.append(x[ok])
+    n = 4 if st.label_pt > 14 else 6
+    _dress(ax, st, "Cycles", lab + (f" ({pre}{unit})" if unit else ""), nx=n if linear else 5, ny=n)
+    if xs:
+        x = np.concatenate(xs)
+        if linear:
+            ax.set_xlim(x.min() - 0.03 * np.ptp(x), x.max() + 0.03 * np.ptp(x))
+        else:
+            _log(ax, "x")
+            ax.xaxis.set_major_locator(LogLocator(numticks=n + 2))
+            ax.tick_params(axis="x", which="minor", direction="in", width=st.frame_lw * 0.5, length=max(2, st.tick_pt * 0.2))
+            ax.set_xlim(x.min() / 1.7, x.max() * 1.7)
+        _y_range(ax, y * f, st, log, n)
+    _apply(ax, "x", "rc_step" if view == "step" else "rc_N", "", st)
+    _apply(ax, "y", f"rc_{'log' if log else ''}{'ratio' if view == 'ratio' else 'R'}", pre + unit, st, f)
+
+
+def rc_figure(items, st: Style, view="logN", looks=None) -> Figure:
+    return _single(st, lambda ax: draw_rc(ax, items, st, view, looks))
 
 
 def _short_if(st, text, short):
@@ -832,9 +956,12 @@ def draw_transient(axes, table, st: Style, order="PUND", pair="PU", width_s=None
 
 
 def _tick_chars(ax):
-    ticks = [v for v in ax.get_yticks() if ax.get_ylim()[0] <= v <= ax.get_ylim()[1]]
-    texts = ax.yaxis.get_major_formatter().format_ticks(ticks)
-    return max((3.2 if "$" in t else len(t) - t.count(".") / 2 for t in texts), default=3)      # "$" = power of ten. A point is half as wide
+    """Length of the longest number at the y axis"""
+    texts, (lo, hi) = [], ax.get_ylim()
+    for ticks, write in ((ax.get_yticks(), ax.yaxis.get_major_formatter()), (ax.get_yticks(minor=True), ax.yaxis.get_minor_formatter())):
+        texts += [t for t in write.format_ticks([v for v in ticks if lo <= v <= hi]) if t]
+    # "$" = power of ten, with "times" for example 2 × 10⁸. A point is half as wide
+    return max((5.9 if "times" in t else 3.2 if "$" in t else len(t) - t.count(".") / 2 for t in texts), default=3)
 
 
 # Graphs in Origin: room around the frame in mm (left, right, bottom, top). With a frame of 80 x 60 mm this is a page of 4.092 x 3.252 inch
@@ -908,6 +1035,10 @@ def draw_any(ax, kind, r, st: Style, show="P", own=None):
         draw_cv(ax, one, st, "C", look)
     elif kind == "IV":
         draw_iv(ax, one, st, "logJ" if iv.series(r, "logJ") else "logI", look)
+    elif kind == "RV":
+        draw_rv(ax, one, st, "R", look)
+    elif kind == "RC":
+        draw_rc(ax, one, st, fr.usual([r]), look)
     elif kind == "KIN":
         draw_kinetics(ax, one, st, "dP" if "dP" in r.series else "dQ", look)
     else:

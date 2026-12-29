@@ -26,10 +26,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QButtonGroup, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
     QListWidget, QMainWindow, QMenu, QMenuBar, QMessageBox, QProgressDialog, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
-    QStackedWidget, QTabBar, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
+    QStackedWidget, QStyledItemDelegate, QTabBar, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 APP = "FerroView"
-VERSION = "1.13"
+VERSION = "1.14"
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))    # also right inside the .exe
 START = None
 if __name__ == "__main__" and "--selftest" not in sys.argv:               # visible while the imports below are loading
@@ -49,6 +49,7 @@ import fe_export as fx
 import fe_keithley as kd
 import fe_fit as ff
 import fe_fmdhm as fd
+import fe_rv as fr
 import fe_iv as iv
 import fe_kinetics as fk
 import fe_lang
@@ -70,9 +71,12 @@ _TF, _K42, _K26, _CMP = ("tf", "TF3000"), ("k4200", "Keithley 4200-SCS"), ("k263
 # main tabs: kind of data, name, sub-tabs. The sub-tab of an instrument holds only files of this instrument, Compare all files of the main tab
 TABS = (("all", "All", ()), ("DHM", "DHM", (_TF, _K42, _CMP)), ("PUND", "PUND", (_TF, _K42, _CMP, ("time", "Transient"))),
         ("FM", "FM-Endurance", (_TF, _K42, _CMP)), ("CV", "C–V", (_TF, _K42, _CMP)), ("IV", "DC IV", (_K26, _K42, _CMP)),
-        ("KIN", "Kinetics", (("data", "Data"), ("fit", "Fitting"), _CMP)))
+        ("RV", "R–V", (("loops", "Loops"), ("end", "Endurance"), _CMP)), ("KIN", "Kinetics", (("data", "Data"), ("fit", "Fitting"), _CMP)))
 KINETICS = {"KIN": "data", "FIT": "fit", "DONE": "cmp"}             # kinds of data in the sub-tabs of Kinetics
+RESISTANCE = {"RV": "loops", "RC": "end"}                           # and in those of R–V
 INSTRUMENTS = ("tf", "k4200", "k2636")
+ONE_FILE = (*INSTRUMENTS, "time", "loops", "end")                      # sub-tabs that show the selected file, not all ticked ones
+LOG = ("kin_w", "fit_t", "iv_logJ", "iv_logI", "iv_logJV", "rv_logR", "rv_logRA", "rc_logR", "rc_logratio")          # axes that are always logarithmic
 SHOW = (("split", "P–E and J–E, two plots"), ("both", "P–E and J–E, one plot"), ("P", "P–E only"), ("J", "J–E only"))
 
 
@@ -94,7 +98,7 @@ def view_of(main, sub):
         return {"data": "kin", "fit": "fit", "cmp": "done"}[sub]
     if main in ("DHM", "PUND"):
         return {"cmp": "compare", "time": "time"}.get(sub, "loop")
-    return main.lower()                                             # all, fm, cv, iv
+    return main.lower()                                             # all, fm, cv, iv, rv
 AMBER, REDTXT, GREEN = QColor("#8A5A00"), QColor("#B3261E"), QColor("#1E6B3C")
 
 
@@ -135,6 +139,34 @@ def newest_release(releases):
     tags = [r["tag_name"] for r in releases if not r.get("draft") and version_key(r["tag_name"])
             and any(a["name"].lower().endswith(".exe") for a in r.get("assets", []))]
     return max(tags, key=version_key, default=None)
+
+
+def different(names):
+    """Only the parts of these file names that differ: "A1_10uA_1V_1ms" and "A1_10uA_2V_1ms" give "1V" and "2V" """
+    parts = [n.split("_") for n in names]
+    if len({len(p) for p in parts}) > 1 or len(set(names)) < len(names):
+        return names
+    keep = [k for k in range(len(parts[0])) if len({p[k] for p in parts}) > 1]
+    if not all(any(c.isalpha() for c in "".join(p[k] for k in keep)) for p in parts):         # a number alone says nothing: with the name of the sample
+        keep = sorted({0, *keep})
+    return ["_".join(p[k] for k in keep) for p in parts]
+
+
+def without_beginning(names):
+    """These names without the beginning that all of them share"""
+    k = min(map(len, names))
+    while k and (len({n[:k] for n in names}) > 1 or names[0][k - 1] not in "_- ."):
+        k -= 1
+    return [n[k:] for n in names] if all(len(n) > k for n in names) else names
+
+
+def short_names(names):
+    """Only what differs between these names: "DCIV-A1-1uA_1V_Delay-0.2" and "DCIV-A1-10nA_1V_Delay-0" give "1uA_Delay-0.2" and "10nA_Delay-0" """
+    if len(names) < 2:
+        return names
+    short = different(names)
+    cut = without_beginning(short)
+    return cut if short == names or all(any(c.isalpha() for c in n) for n in cut) else short           # "Delay-0.2", not "0.2"
 
 
 def show_number(v):
@@ -520,7 +552,7 @@ class PaletteDialog(QDialog):
 
 class AxesPage(QWidget):
     """Graph properties → Axes: range, increment and minor ticks of the axes in the visible plot"""
-    NAMES = {"E": "E", "P": "P", "J": "J", "train_t": "Time, pulse trains", "train_V": "V, voltage train",
+    NAMES = {"E": "E", "loop_V": "V", "P": "P", "J": "J", "train_t": "Time, pulse trains", "train_V": "V, voltage train",
              "train_I": "I, current train", "pair_t": "Time, pulse comparison", "pair_I": "I, pulse comparison",
              "dhm_t": "Time", "dhm_V": "V", "dhm_I": "I", "dhm_P": "P", "dhm_Q": "Q", "fm_N": "Cycles"}
     NAMES |= {f"fm_{key}": menu for key, menu, *_ in ENDURANCE}
@@ -531,6 +563,8 @@ class AxesPage(QWidget):
     NAMES |= {"fit_t": "t", "fit_fit": "Normalized polarization", "fit_F": "Distribution function", "fit_rate": "df/dlog t",
               "fit_V": "Voltage", "fit_fwhm": "FWHM", "fit_w2": "2w", "fit_N": "Nucleation rate"}
     NAMES |= {"iv_V": "V", "iv_E": "E"} | {f"iv_{key}": menu for key, menu, *_ in iv.VIEWS}
+    NAMES |= {"rv_V": "Write voltage", "rv_R": "R", "rv_logR": "R", "rv_RA": "RA", "rv_logRA": "RA", "rv_I": "Read current",
+              "rc_N": "Cycles", "rc_step": "Cycles", "rc_R": "R", "rc_logR": "R", "rc_ratio": "HRS / LRS", "rc_logratio": "HRS / LRS"}
 
     def __init__(self, win):
         super().__init__()
@@ -580,7 +614,7 @@ class AxesPage(QWidget):
             self.build(now)
             self.shown = key
         for n, (_, _, lo, hi, step) in now.items():
-            log = n in ("kin_w", "fit_t", "iv_logJ", "iv_logI") or self.is_log(n, self.win.axis.get(n, pp.Axis()).alt)
+            log = n in LOG or self.is_log(n, self.win.axis.get(n, pp.Axis()).alt)
             for w, value in zip(self.rows[n][:3], (lo, hi, step)):
                 w.setPlaceholderText("" if w is self.rows[n][2] and log else f"{value:.4g}")
             self.rows[n][2].setEnabled(not log)
@@ -589,7 +623,7 @@ class AxesPage(QWidget):
     def is_log(self, name, alt):
         if name == "cv_tan":
             return self.win.tan_log.isChecked()
-        return alt if name == "J" else not alt if name == "fm_N" else False
+        return alt if name == "J" else not alt if name in ("fm_N", "rc_N") else False
 
     def build(self, now):
         while self.grid.count():
@@ -616,7 +650,7 @@ class AxesPage(QWidget):
             minor.valueChanged.connect(self.apply)
             self.grid.addWidget(minor, r, 4)
             scale = QComboBox()
-            scale.addItems([T(x) for x in {"J": ["Linear", "Log |J|"], "fm_N": ["Log", "Linear"], "cv_tan": ["Linear", "Log"], "kin_w": ["Log"], "fit_t": ["Log"], "iv_logJ": ["Log"], "iv_logI": ["Log"]}.get(n, ["Linear"])])
+            scale.addItems([T(x) for x in {"J": ["Linear", "Log |J|"], "fm_N": ["Log", "Linear"], "rc_N": ["Log", "Linear"], "cv_tan": ["Linear", "Log"]}.get(n, ["Log" if n in LOG else "Linear"])])
             scale.setCurrentIndex(int(self.is_log(n, False) if n == "cv_tan" else a.alt))
             scale.currentIndexChanged.connect(self.apply)
             self.grid.addWidget(scale, r, 5)
@@ -632,7 +666,7 @@ class AxesPage(QWidget):
                     self.win.tan_log.click()
                     return self.apply()
                 alt = False
-            log = n in ("kin_w", "fit_t", "iv_logJ", "iv_logI") or self.is_log(n, alt)
+            log = n in LOG or self.is_log(n, alt)
             for w, what in ((lo, "From"), (hi, "To"), (step, "Increment")):
                 v = to_float(w.text()) if w.text().strip() else None
                 if w.text().strip() and v is None:
@@ -696,7 +730,7 @@ class PointBox(QDoubleSpinBox):
 
 class GraphDialog(QDialog):
     """Graph properties: lines and symbols, colors, and axes of the visible plot. Changes show at once."""
-    PLOTS = {"loop": "P–E and J–E", "time": "Against time", "fm": "FM-Endurance", "cv": "C–V", "iv": "DC IV", "kin": "Kinetics", "fit": "Normalized curves", "fwhm": "FWHM"}
+    PLOTS = {"loop": "P–E and J–E", "time": "Against time", "fm": "FM-Endurance", "cv": "C–V", "iv": "DC IV", "rv": "R–V", "rc": "R against cycles", "kin": "Kinetics", "fit": "Normalized curves", "fwhm": "FWHM"}
     TYPES = (("line", "Line"), ("scatter", "Scatter"), ("both", "Line + Symbol"))
     EVERY = (0, 1, 2, 3, 5, 10, 20, 50, 100)
 
@@ -827,7 +861,7 @@ class GraphDialog(QDialog):
         self.pages.addTab(page, T("Colors"))
         self.axes = AxesPage(win)
         self.pages.addTab(self.axes, T("Axes"))
-        self.setMinimumWidth(530)
+        self.pages.widget(0).setMinimumWidth(506)           # not the window: it has to grow with long names on the page Axes
 
     def present(self, page=0, entry=None):
         """Beside the plot, on the file list, so that the plot stays visible"""
@@ -885,7 +919,7 @@ class GraphDialog(QDialog):
         self.now = m.symbol, m.fill if m.symbol in pp.SHAPES else "solid"
         self.symbol.setIcon(symbol_icon(*self.now))
         self.each.setChecked(m.each)
-        self.each.setVisible(at == 0 and (len(files) > 1 or kind in ("time", "fwhm")))
+        self.each.setVisible(at == 0 and (len(files) > 1 or kind in ("time", "fwhm", "rv", "rc")))
         for w, x in ((self.size_, m.size), (self.edge, m.edge), (self.width_, m.width)):
             w.blockSignals(True)
             w.setValue(x)
@@ -1973,6 +2007,12 @@ class Entry:
         if self.table.kind == "IV":                # I-V needs neither area nor thickness
             self.result = iv.process(self.table, self.area, self.thick, options.iv_field)
             return
+        if self.table.kind in RESISTANCE:            # the area only for RA
+            try:
+                self.result = fr.process(self.table, self.area)
+            except DataError as e:
+                self.error = str(e)
+            return
         if self.table.kind in ("FIT", "DONE"):
             try:
                 self.result = ff.prepare(self.table)
@@ -1992,7 +2032,7 @@ class Entry:
 
     @property
     def needs_input(self):
-        return self.table.kind not in KINETICS and (self.area is None or self.thick is None and self.table.needs_thickness)
+        return self.table.kind not in (*KINETICS, *RESISTANCE) and (self.area is None or self.thick is None and self.table.needs_thickness)
 
 
 def color_title_bar(widget, background, text):
@@ -2184,6 +2224,35 @@ class Tabs(QWidget):
             bar.setCurrentIndex((bar.currentIndex() + 1) % bar.count())
 
 
+class Names(QStyledItemDelegate):
+    """The names of the files in a list. They are cut in the middle when the column is narrow. If they then look the same, only the parts
+    that differ are shown"""
+    def __init__(self, table):
+        super().__init__(table)
+        self.short, self.alike, self.measuring = {}, (0, False), False
+
+    def set(self, names):
+        names = list(dict.fromkeys(names))
+        self.short, self.alike = dict(zip(names, short_names(names))), (0, False)
+
+    def sizeHint(self, option, index):                                # room for the whole name
+        self.measuring = True
+        size = super().sizeHint(option, index)
+        self.measuring = False
+        return size
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if self.measuring:
+            return
+        width = option.rect.width() - 30                              # for the text. The rest is the box with the tick
+        if self.alike[0] != width:
+            cut = [option.fontMetrics.elidedText(n, Qt.ElideMiddle, width) for n in self.short]
+            self.alike = width, len(set(cut)) < len(cut)
+        if self.alike[1] and (short := self.short.get(option.text, option.text)) != option.text:
+            option.text = "…" + short
+
+
 class ResultsTable(QTableWidget):
     """Ctrl+C copies the selection with headers, ready for Origin or Excel. The copied headers are English in every language."""
     english = None
@@ -2213,14 +2282,15 @@ class ExportDialog(QDialog):
         self.win, self.current, s = win, win.current(), win.settings
         self.entries = [e for k in ("DHM", "PUND") for e in win.ticked(k)]               # loops
         self.runs, self.sweeps, self.dc, self.kin = win.ticked("FM"), win.ticked("CV"), win.ticked("IV"), win.kin_ready()
-        self.fits, self.saved = win.ticked("FIT"), win.ticked("DONE")
+        self.fits, self.saved, self.rv, self.rc = win.ticked("FIT"), win.ticked("DONE"), win.ticked("RV"), win.ticked("RC")
         self.wave = win.kin_entry()           # its waveform is saved
         self.together = [g for k in ("DHM", "PUND") if len(g := win.ticked(k)) > 1]      # compared with each other
         entries, runs, sweeps, dc, fits, done, main = self.entries, self.runs, self.sweeps, self.dc, self.fits, self.saved, win.tabs.place[0]
         root = QHBoxLayout(self)
         left = QVBoxLayout()
         root.addLayout(left)
-        count = [(len(win.ticked(k)), T(n)) for k, n in (*((k, n) for k, n, _ in TABS if k not in ("all", "KIN")), ("KIN", "Kinetics"), ("FIT", "Curves to fit"), ("DONE", "Fitted curves"))]
+        count = [(sum(win.home(e)[0] == k for e in win.ticked()), T(n)) for k, n, _ in TABS if k not in ("all", "KIN")]
+        count += [(len(win.ticked(k)), T(n)) for k, n in (("KIN", "Kinetics"), ("FIT", "Curves to fit"), ("DONE", "Fitted curves"))]
         box = QGroupBox(T("What to save"))
         v = QVBoxLayout(box)
         v.setSpacing(2)
@@ -2228,19 +2298,20 @@ class ExportDialog(QDialog):
         what.setObjectName("hint")
         v.addWidget(what)
         self.checks = {}
-        plotted = entries or runs or sweeps or dc or self.wave
+        plotted = entries or runs or sweeps or dc or self.rv or self.rc or self.wave
         everything = len([e for e in win.ticked() if e.table.kind != "KIN" or e.result.pulses])
         kinds = {e.table.kind for e in entries}
         for key, text, on, fits_ in (
                 ("origin_xlsx", "Plotted data for Origin, Excel (.xlsx)", True, plotted),
                 ("origin_txt", "Plotted data for Origin, text (.txt)", False, plotted),
-                ("summary", "Results table (CSV): " + ", ".join([*["Pr, Ec …"] * bool(entries), *["εr, tan δ …"] * bool(sweeps), *["I, J …"] * bool(dc)]), True, entries or sweeps or dc),
+                ("summary", "Results table (CSV): " + ", ".join([*["Pr, Ec …"] * bool(entries), *["εr, tan δ …"] * bool(sweeps), *["I, J …"] * bool(dc), *["R, TER …"] * bool(self.rv)]), True, entries or sweeps or dc or self.rv),
                 ("each", "P–E and J–E figures per file", True, entries),
                 ("time", "Figure against time per file: " + ("voltage, current, P vs U" if kinds == {"PUND"} else "voltage, current, P"), True, entries),
                 ("overlay", "Comparison figures: P–E, J–E, and both together", True, self.together),
                 ("fm", "FM-Endurance figures: ticked files together, the quantity chosen in the tab", True, runs),
                 ("cv", "C–V figures: ticked files together, the quantities chosen in the tab", True, sweeps),
-                ("iv", "DC IV figures: I–V and J–E, linear and log", True, dc),
+                ("iv", "DC IV figures: I–V, J–V and J–E, linear and log", True, dc),
+                ("rv", "R–V figures: every file, and ticked files together, as chosen in the tab", True, self.rv or self.rc),
                 ("kin", "Kinetics figures, the reads of each sweep, and the waveform chosen in the tab", True, self.wave),
                 ("fit", "Fitting: normalized curves, fits and parameters (.xlsx), and figures", True, fits),
                 ("done", "Fitted curves together: data, fits and parameters (.xlsx), and figures", True, done),
@@ -2248,7 +2319,7 @@ class ExportDialog(QDialog):
                 ("xlsx", "Full record per file with file header (.xlsx)", False, entries),
                 ("csv", "Loop only, one text file per measurement (.csv)", False, entries)):
             if fits_:
-                c = self.checks[key] = QCheckBox(T(text))
+                c = self.checks[key] = QCheckBox(win.with_x(T(text)) if key in ("each", "overlay") else T(text))
                 c.setChecked(on)
                 v.addWidget(c)
         left.addWidget(box)
@@ -2289,7 +2360,7 @@ class ExportDialog(QDialog):
             tg.addWidget(c, i // 3, i % 3)
         self.show_ = QComboBox()
         for key, name in SHOW:
-            self.show_.addItem(T(name), key)
+            self.show_.addItem(win.with_x(T(name)), key)
         self.show_.setCurrentIndex(max(0, self.show_.findData(win.quantity.currentData() if win.tabs.view == "compare" else win.show_box.currentData())))
         self.show_.currentIndexChanged.connect(lambda *_: self.preview())
         def pair(a, b):
@@ -2334,11 +2405,11 @@ class ExportDialog(QDialog):
         self.which = QComboBox()
         for name, key, there in (("P–E and J–E", "loop", entries), ("Against time", "time", entries), ("Comparison, P–E", "P", self.together),
                                  ("Comparison, J–E", "J", self.together), ("Comparison, both", "both", self.together), ("FM-Endurance", "fm", runs),
-                                 ("C–V", "cv", sweeps), ("DC IV", "iv", dc), ("Kinetics", "kin", self.wave), ("Fitting", "fit", fits), ("Fitted curves", "done", done)):
+                                 ("C–V", "cv", sweeps), ("DC IV", "iv", dc), ("R–V", "rv", self.rv), ("R–V, endurance", "rc", self.rc), ("Kinetics", "kin", self.wave), ("Fitting", "fit", fits), ("Fitted curves", "done", done)):
             if there:
-                self.which.addItem(T(name), key)
+                self.which.addItem(win.with_x(T(name)) if key in ("loop", "P", "J") else T(name), key)
         view, q = win.tabs.view, win.quantity.currentData()
-        want = ("P" if q == "split" else q) if view == "compare" else "time" if view == "loop" and win.show_box.currentData() == "time" else view
+        want = "rc" if view == "rv" and fr.is_cycling(win.rv_show.currentData()) else ("P" if q == "split" else q) if view == "compare" else "time" if view == "loop" and win.show_box.currentData() == "time" else view
         self.which.setCurrentIndex(max(0, self.which.findData(want)))
         self.which.currentIndexChanged.connect(lambda *_: self.preview())
         rv.addWidget(self.which)
@@ -2378,6 +2449,9 @@ class ExportDialog(QDialog):
         elif key == "iv":
             want = win.chosen(win.iv_show, "IV", win.iv_options(self.dc)) or "logI"
             figs = [self.iv_figure(q, st) for q in want.split("|")]
+        elif key in ("rv", "rc"):
+            group = self.rv if key == "rv" else self.rc
+            figs = [self.rv_figure([self.current] if self.current in group and win.tabs.place != ("RV", "cmp") else group, st)[1]]
         elif key in ("fit", "done"):
             group = self.fits if key == "fit" else self.saved
             figs = [self.fit_figure(q, st, group) for q in (win.fit_parts([x for x in group]) or ["fit"])[:2]]
@@ -2417,10 +2491,19 @@ class ExportDialog(QDialog):
             return pp.waveform_figure(runs, st, view[-1], **options)
         return pp.reads_figure(e.result, st, view, self.win.read_looks(e))
 
-
+    def rv_figure(self, files, st):
+        """(name, figure) of one file of a tunnel junction, or of several files together, as chosen in the tab"""
+        win, results = self.win, [e.result for e in files]
+        view = win.chosen(win.rv_show, "RV", fr.views(results), fr.usual(results))
+        if fr.is_cycling(view):
+            return {"logN": "R_vs_cycles_log", "N": "R_vs_cycles", "ratio": "HRS-LRS_vs_cycles", "step": "R_state_to_state"}[view], pp.rc_figure(win.legend_items(files), st, view, win.loop_looks(files))
+        loop = win.chosen(win.rv_loop, "RV", fr.choices(results)) or "all"
+        name = {"R": "R-V", "logR": "R-V_log", "RA": "RA-V", "logRA": "RA-V_log", "I": "read_current"}[view]
+        return name, pp.rv_figure(win.legend_items(files), st, view, win.loop_looks(files), loop)
 
     def iv_figure(self, view, st):
-        return pp.iv_figure(self.win.legend_items(self.dc), st, view, self.win.looks(self.dc))
+        loop = self.win.chosen(self.win.rv_loop, "IV", iv.choices([e.result for e in self.dc])) or "all"
+        return pp.iv_figure(self.win.legend_items(self.dc), st, view, self.win.loop_looks(self.dc), loop)
 
     def fit_figure(self, view, st, group):
         name = ff.OWN if group[0].table.kind == "DONE" else self.win.fit_name()
@@ -2446,9 +2529,9 @@ class ExportDialog(QDialog):
 
     def go(self):
         st, show = self.style_(), self.show_.currentData()
-        on = dict.fromkeys(("origin_xlsx", "origin_txt", "summary", "each", "time", "overlay", "fm", "cv", "iv", "kin", "fit", "done", "grid", "xlsx", "csv"), False)
+        on = dict.fromkeys(("origin_xlsx", "origin_txt", "summary", "each", "time", "overlay", "fm", "cv", "iv", "rv", "kin", "fit", "done", "grid", "xlsx", "csv"), False)
         on |= {k: c.isChecked() for k, c in self.checks.items()}
-        drawn = ("each", "time", "grid", "overlay", "fm", "cv", "iv", "kin", "fit", "done")
+        drawn = ("each", "time", "grid", "overlay", "fm", "cv", "iv", "rv", "kin", "fit", "done")
         formats = [k for k, c in self.fmt.items() if c.isChecked()]
         if not any(on.values()):
             QMessageBox.information(self, APP, T("Tick at least one thing to save."))
@@ -2457,17 +2540,21 @@ class ExportDialog(QDialog):
             QMessageBox.information(self, APP, T("Tick at least one file type for the figures."))
             return
         out = Path(self.folder.text().strip())
-        # unique, filesystem-safe names, also when two folders hold the same file name
-        names, seen = [], set()
-        for e in self.entries:
-            base = re.sub(r'[<>:"/\\|?*]', "_", e.label)
-            n, k = base, 2
-            while n.lower() in seen:
-                n, k = f"{base}_{k}", k + 1
-            seen.add(n.lower())
-            names.append(n)
+
+        def unique(entries):
+            """Names that a file can have, also when two folders hold the same file name"""
+            names, seen = [], set()
+            for e in entries:
+                base = re.sub(r'[<>:"/\\|?*]', "_", e.label)
+                n, k = base, 2
+                while n.lower() in seen:
+                    n, k = f"{base}_{k}", k + 1
+                seen.add(n.lower())
+                names.append(n)
+            return names
+        names = unique(self.entries)
         time, curves = self.win.time_options(), self.win.legend_items(self.entries) if self.entries else []
-        what = {"P": "P-E", "J": "J-E", "both": "P-E_and_J-E"}
+        what = {k: self.win.with_x(v) for k, v in {"P": "P-E", "J": "J-E", "both": "P-E_and_J-E"}.items()}
         parts = "PJ" if show == "split" else [show]
 
         def tail(e):
@@ -2494,13 +2581,17 @@ class ExportDialog(QDialog):
         if on["origin_xlsx"] or on["origin_txt"]:
             opt = {k: v for k, v in time.items() if k != "pair"}
             tables = fx.origin_tables([(name + (f", {LOOPS[e.result.loop]}" if e.result.loop else ""), e.table, e.result) for (name, _), e in zip(curves, self.entries)],
-                                      **opt) if self.entries else []
+                                      against=self.win.loop_x.currentData(), **opt) if self.entries else []
             if self.runs:
                 tables.append(("FM-Endurance", fx.endurance_table(self.win.legend_items(self.runs))))
             if self.sweeps:
                 tables.append(("C-V", fx.cv_table(self.win.legend_items(self.sweeps))))
             if self.dc:
                 tables.append(("I-V", iv.table(self.win.legend_items(self.dc))))
+            if self.rv:
+                tables.append(("R-V", fr.table(self.win.legend_items(self.rv))))
+            if self.rc:
+                tables.append(("R-Endurance", fr.cycling_table(self.win.legend_items(self.rc))))
             if self.kin:
                 tables += fk.tables(self.win.legend_items(self.kin))
             if self.wave and (p := self.win.wave_run(self.wave)):
@@ -2536,8 +2627,14 @@ class ExportDialog(QDialog):
                 figure(f"CV_{name}", "C-V", lambda q=q: self.cv_figure(q, st))
         if on["iv"]:
             for q in [k for k, *_ in iv.VIEWS if any(iv.series(e.result, k) for e in self.dc)]:
-                name = {"logJ": "J-E_log", "J": "J-E", "logI": "I-V_log", "I": "I-V"}[q]
+                name = {"logJ": "J-E_log", "J": "J-E", "logJV": "J-V_log", "JV": "J-V", "logI": "I-V_log", "I": "I-V"}[q]
                 figure(f"DC_{name}", "DC IV", lambda q=q: self.iv_figure(q, st))
+        if on["rv"]:
+            for group in (self.rv, self.rc):
+                for n, e in zip(unique(group), group):
+                    figure(f"{n}_{self.rv_figure([e], st)[0]}", e.label, lambda e=e: self.rv_figure([e], st)[1])
+                if len(group) > 1:
+                    figure(f"Compare_{self.rv_figure(group, st)[0]}", "R–V, comparison", lambda g=group: self.rv_figure(g, st)[1])
         if on["kin"]:
             for q, menu, *_ in fk.QUANTITIES:
                 if any(q in e.result.series for e in self.kin):
@@ -2575,6 +2672,8 @@ class ExportDialog(QDialog):
                 data("Summary_table.csv", lambda p: save_summary_csv(rows, p))
             if self.dc:
                 data("DC_IV_results.csv", lambda p: iv.save_csv([(e.table, e.area, e.thick, e.result) for e in self.dc], p, self.win.iv_field.value()))
+            if self.rv:
+                data("R-V_results.csv", lambda p: fr.save_csv([(e.table, e.area, e.result) for e in self.rv], p))
             if self.sweeps:
                 data("CV_results.csv", lambda p: save_cv_csv(
                     [(e.table, e.area, e.thick, e.result) for e in self.sweeps], p))
@@ -2631,7 +2730,7 @@ class Main(QMainWindow):
         self.busy = False
         self.axis = {}              # axis name: pp.Axis, only the ones changed by the user
         self.last = {}              # tab: the entry that was selected there
-        self.wish = {}              # (list, tab): what the user chose there
+        self.wish = {}              # (list, tab): what the user chose there, the last choice first
         self.loop_now = "AC"        # loop of the DHM files that is calculated at the moment
         self.marks = read_marks(self.settings.value("marks", ""))      # kind of plot: pp.Mark, only the ones changed by the user
         try:
@@ -2679,6 +2778,8 @@ class Main(QMainWindow):
         self.files.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.files.setAlternatingRowColors(True)
         self.files.setTextElideMode(Qt.ElideMiddle)
+        self.names = Names(self.files)
+        self.files.setItemDelegateForColumn(0, self.names)
         hh = self.files.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Interactive)
         self.files.setColumnWidth(0, 160)
@@ -2750,9 +2851,13 @@ class Main(QMainWindow):
                                  "C − B (Keithley): only the switching part, for 2Pr without the leakage that both loops share."))
         self.loop_label = QLabel(T("Loop"))
         self.fm_show.setMaxVisibleItems(20)
-        self.cv_x = QComboBox()
-        self.cv_x.addItem(T("against V"), "V")
-        self.cv_x.addItem(T("against E"), "E")
+        self.cv_x, self.loop_x = QComboBox(), QComboBox()               # C–V, and the loops of DHM and PUND
+        for w, keys in ((self.cv_x, "VE"), (self.loop_x, "EV")):
+            for key in keys:
+                w.addItem(T("against V") if key == "V" else T("against E"), key)
+        self.loop_x.setCurrentIndex(max(0, self.loop_x.findData(self.settings.value("loop_x", "E"))))
+        self.loop_x.setToolTip(T("Draw the loops against the electric field or against the voltage."))
+        self.loop_x.currentIndexChanged.connect(self.loop_x_changed)
         self.tan_log = QCheckBox(T("Log tan δ"))
         self.tan_log.setToolTip(T("Log scale for tan δ. Switched on by itself when tan δ covers a wide range."))
         self.tan_log.clicked.connect(self.tan_log_clicked)
@@ -2804,12 +2909,14 @@ class Main(QMainWindow):
             w.setKeyboardTracking(False)
             w.setFixedWidth(112)
             w.valueChanged.connect(self.refresh_plot)
-        self.iv_show, self.fit_show = QComboBox(), QComboBox()
+        self.iv_show, self.fit_show, self.rv_show, self.rv_loop = (QComboBox() for _ in range(4))
+        self.rv_loop.setToolTip(T("Which loops to show. The table below always lists all of them."))
+        self.rv_loop.setMaxVisibleItems(25)
         for w in (self.show_box, self.quantity, self.pair, self.fm_show, self.cv_show, self.cv_x, self.kin_show, self.kin_y, self.wave_box, self.wave_ch,
-                  self.iv_show, self.fit_show):
+                  self.iv_show, self.fit_show, self.rv_show, self.rv_loop):
             w.currentIndexChanged.connect(self.refresh_plot)
-        for w in (self.loop_box, self.show_box, self.quantity, self.pair, self.fm_show, self.cv_show, self.cv_x, self.kin_show, self.kin_y, self.wave_box,
-                  self.wave_ch, self.iv_show, self.fit_show):
+        for w in (self.loop_box, self.show_box, self.quantity, self.loop_x, self.pair, self.fm_show, self.cv_show, self.cv_x, self.kin_show, self.kin_y, self.wave_box,
+                  self.wave_ch, self.iv_show, self.fit_show, self.rv_show, self.rv_loop):
             w.setSizeAdjustPolicy(QComboBox.AdjustToContents)                # as wide as the names that are in the list now ...
             w.setMinimumWidth(90)                                            # ... and narrower only in a small window
         self.loop_box.currentIndexChanged.connect(lambda *_: self.refresh_view())
@@ -2818,12 +2925,12 @@ class Main(QMainWindow):
         self.iv_field.setKeyboardTracking(False)
         self.iv_field.setToolTip(T("The table lists |J| at this field, for both polarities, where the sweep passes it for the first time."))
         self.iv_field.valueChanged.connect(self.recalculate)
-        for w in (self.loop_box, self.show_box, self.quantity, self.fm_show, self.cv_show, self.iv_show, self.kin_y, self.fit_show):
-            w.activated.connect(lambda *_, w=w: self.wish.__setitem__((w, self.tabs.place[0]), w.currentData()))
-        self.plots = {key: Plot() for key in ("all", "loop", "compare", "time", "fm", "cv", "iv", "kin", "fit", "done")}
+        for w in (self.loop_box, self.show_box, self.quantity, self.fm_show, self.cv_show, self.iv_show, self.kin_y, self.fit_show, self.rv_show, self.rv_loop):
+            w.activated.connect(lambda *_, w=w: self.remember(w, w.currentData()))
+        self.plots = {key: Plot() for key in ("all", "loop", "compare", "time", "fm", "cv", "iv", "rv", "kin", "fit", "done")}
         self.tabs = Tabs(self.plots)
         self.tabs.changed.connect(self.tab_changed)
-        with_legend = ("compare", "fm", "cv", "iv", "kin", "fit", "done")
+        with_legend = ("compare", "fm", "cv", "iv", "rv", "kin", "fit", "done")
         self.fit = QTimer(self, singleShot=True, interval=150)
         self.fit.timeout.connect(lambda: self.tabs.view in with_legend and self.refresh_plot())
         for key in with_legend:
@@ -2837,11 +2944,13 @@ class Main(QMainWindow):
         ch2.addStretch(1)
         ch.addWidget(self.loop_label)
         ch.addWidget(self.loop_box)
+        ch.addWidget(self.rv_loop)
         self.show_label = QLabel(T("Show"))
         ch.addWidget(self.show_label)
         ch.addWidget(self.show_box)
         ch.addWidget(self.quantity)
-        for w in (self.fm_show, self.cv_show, self.cv_x, self.tan_log, self.iv_show, self.kin_show, self.kin_y, self.fit_show):
+        ch.addWidget(self.loop_x)
+        for w in (self.fm_show, self.cv_show, self.cv_x, self.tan_log, self.iv_show, self.rv_show, self.kin_show, self.kin_y, self.fit_show):
             ch.addWidget(w)
         self.time_labels = [QLabel(T("Pulse width")), QLabel(T("Gap"))]
         ch.addWidget(self.pair)
@@ -2949,6 +3058,10 @@ class Main(QMainWindow):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.ElideMiddle)
+        self.table_names = Names(self.table)
+        self.table.setItemDelegateForColumn(0, self.table_names)
         self.table.setMinimumHeight(132)                    # a long note must not push it away: two rows stay visible
         bv.addWidget(self.table, 1)
         cr = QHBoxLayout()
@@ -2989,7 +3102,7 @@ class Main(QMainWindow):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         v.addWidget(self.strip)
-        row = QFrame()                                          # the menus, and the languages in the middle of the same row
+        row = QFrame()                                          # the menus, and the languages in the same row
         row.setObjectName("menus")
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 0, 0, 0)
@@ -3017,7 +3130,7 @@ class Main(QMainWindow):
         add(m, "E&xit", self.close, QKeySequence.Quit)
 
         m = bar.addMenu(T("&Import"))
-        add(m, "&Files…", self.open_dialog, QKeySequence.Open, "DHM, PUND, FM-Endurance, C–V and DC IV files")
+        add(m, "&Files…", self.open_dialog, QKeySequence.Open, "DHM, PUND, FM-Endurance, C–V, DC IV and R–V files")
         add(m, "&DC IV files…", self.open_iv, None, "Tables with voltage and current. Everything else in the file is ignored")
         add(m, "F&older…", self.open_folder, "Ctrl+Shift+O", "All measurement files in one folder")
         self.m_recent = m.addMenu(T("&Recent files"))
@@ -3088,7 +3201,7 @@ class Main(QMainWindow):
         self.menus = bar
 
     def language_buttons(self):
-        """English | 中文 at the end of the menu bar. The names are never translated"""
+        """The languages at the end of the menu bar, when there are several. Their names are never translated"""
         box = QWidget()
         h = QHBoxLayout(box)
         h.setContentsMargins(0, 0, 10, 0)
@@ -3102,6 +3215,7 @@ class Main(QMainWindow):
             b.setChecked(code == fe_lang.now)
             b.clicked.connect(lambda *_, c=code: self.set_language(c))
             h.addWidget(b)
+        box.setVisible(len(self.languages) > 1)
         return box
 
     def set_language(self, code):
@@ -3379,7 +3493,7 @@ class Main(QMainWindow):
         import PySide6
         what = ("Analysis and plotting of ferroelectric measurements: PUND, dynamic hysteresis (DHM), endurance (FM) and capacitance (C–V) from aixACCT "
                 "testers; PUND, hysteresis, endurance, capacitance and switching kinetics (with KAI, NLS and SNNG fits) from the Keithley 4200A; DC IV "
-                "sweeps, for example from the Keithley 2636 and 4200A.")
+                "sweeps, for example from the Keithley 2636 and 4200A; R–V loops of ferroelectric tunnel junctions (FTJ).")
         who = ("Developed by <b>Shahbaz Afzal</b>, PhD student in Professor Changjian LI’s group, Department of Materials Science and Engineering, "
                "Southern University of Science and Technology (SUSTech), Shenzhen, China")
         return (f"<h2 style='margin-bottom:0'>{APP}</h2><p style='margin-top:2px'>{T(f'Version {VERSION}')}</p><p>{T(what)}</p><p>{T(who)}</p><p>{COPYRIGHT}</p>"
@@ -3561,7 +3675,17 @@ class Main(QMainWindow):
     def colors(self):
         """Colors and axis settings, as arguments for pp.Style."""
         return {b.field: b.color for b in (self.c_p, self.c_j, self.c_a, self.c_b)} | {
-            "axes": self.axis, "marks": self.marks, "tan_log": self.tan_log.isChecked(), "cv_x": self.cv_x.currentData()}
+            "axes": self.axis, "marks": self.marks, "tan_log": self.tan_log.isChecked(), "cv_x": self.cv_x.currentData(),
+            "loop_x": self.loop_x.currentData()}
+
+    def with_x(self, text):
+        """P–E becomes P–V in the names of plots, sheets and files when the loops are drawn against the voltage"""
+        return text.replace("–E", "–V").replace("P-E", "P-V").replace("J-E", "J-V") if self.loop_x.currentData() == "V" else text
+
+    def loop_x_changed(self, *_):
+        self.settings.setValue("loop_x", self.loop_x.currentData())
+        self.sync_lists()
+        self.refresh_plot()
 
     def visible_plot(self):
         return self.plots[self.tabs.view]
@@ -3575,7 +3699,7 @@ class Main(QMainWindow):
 
     def files_of(self, kind):
         """The files in the visible plot that are drawn as this kind of plot, see pp.MARKS"""
-        kinds = {"DHM": "loop", "PUND": "loop", "FM": "fm", "CV": "cv", "IV": "iv", "KIN": "kin", "FIT": "fit", "DONE": "fit"}
+        kinds = {"DHM": "loop", "PUND": "loop", "FM": "fm", "CV": "cv", "IV": "iv", "RV": "rv", "RC": "rc", "KIN": "kin", "FIT": "fit", "DONE": "fit"}
         return [e for e in (self.kin_ready() if self.tabs.view == "kin" else self.shown()) if e.result and kinds[e.table.kind] == kind]
 
     def marks_changed(self):
@@ -3599,13 +3723,9 @@ class Main(QMainWindow):
         names = [e.label for e in good]
         if len({e.table.meta.get("Model") for e in good if e.table.kind == "DONE"}) == 1:            # the model is above the plot
             names = [n.removesuffix(f", {e.table.meta.get('Model')}") for n, e in zip(names, good)]
-        cond = [e.table.conditions if e.table.kind not in (*KINETICS, "IV") else "" for e in good]
+        cond = [e.table.conditions if e.table.kind not in (*KINETICS, *RESISTANCE, "IV") else "" for e in good]
         if len(good) > 1:
-            k = min(map(len, names))
-            while k and (len({n[:k] for n in names}) > 1 or names[0][k - 1] not in "_- ."):
-                k -= 1
-            if all(len(n) > k for n in names):
-                names = [n[k:] for n in names]
+            names = (short_names if all(e.table.kind in (*RESISTANCE, "IV") for e in good) else without_beginning)(names)
         if len(set(cond)) > 1:
             # only the conditions that differ, for example the cycle number
             split = [c.split(", ") for c in cond]
@@ -3806,6 +3926,13 @@ class Main(QMainWindow):
                     continue
                 try:
                     pulse = fk.is_pulse_file(p)
+                    if not pulse and (rv := fr.load(p)):
+                        self.entries += [Entry(t) for t in rv]
+                        have.add(p)
+                        if remember:
+                            self.settings.setValue("dir", str(p.parent))
+                            self.settings.setValue("recent_files", json.dumps(([str(p)] + [x for x in self.recent_files() if x != str(p)])[:10]))
+                        continue
                     if not pulse and (sweeps := self.load_iv(p, sure=not ivs)):
                         self.entries += [Entry(t) for t in sweeps]
                         for e in self.entries[-len(sweeps):]:        # the file does not tell the instrument: the open sub-tab does
@@ -3961,10 +4088,10 @@ class Main(QMainWindow):
             it.setCheckState(Qt.Checked if e.use else Qt.Unchecked)
             tip = [str(e.table.path)]
             tip += [f"{k}: {v}" for k, v in e.table.meta.items()
-                    if k.lower().startswith(("samplename", "timestamp", "pulse seq", "area", "thick", "pund", "hyst", "fatigue", "total cycles", "waveform", "ss", "max. v"))]
+                    if k.lower().startswith(("samplename", "timestamp", "pulse seq", "area", "thick", "pund", "hyst", "fatigue", "total cycles", "waveform", "ss", "max. v", "read voltage", "write pulse"))]
             it.setToolTip("\n".join(tip))
             self.files.setItem(i, 0, it)
-            name = {"KIN": "Kinetics", "FIT": "Curve", "DONE": "Fitted curve"}.get(e.table.kind) or next(n for k, n, _ in TABS if k == e.table.kind)
+            name = {"KIN": "Kinetics", "FIT": "Curve", "DONE": "Fitted curve"}.get(e.table.kind) or next(n for k, n, _ in TABS if k == self.home(e)[0])
             kind = QTableWidgetItem(", ".join(T(x) for x in (name, *(e.table.conditions.split(", ") if e.table.conditions else ()))))
             kind.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
             self.files.setItem(i, 1, kind)
@@ -3987,14 +4114,14 @@ class Main(QMainWindow):
     def home(e):
         """The tab of this file: (main tab, sub-tab)"""
         kind = e.table.kind
-        return ("KIN", KINETICS[kind]) if kind in KINETICS else (kind, e.instrument)
+        return ("KIN", KINETICS[kind]) if kind in KINETICS else ("RV", RESISTANCE[kind]) if kind in RESISTANCE else (kind, e.instrument)
 
     def belongs(self, e, place=None):
         """Is this file in the list of this tab (or of the visible one)?"""
         main, sub_ = place or self.tabs.place
         if main == "all":
             return e.source is None                           # its runs are listed already
-        return self.home(e) == (main, sub_) or main != "KIN" and sub_ in ("cmp", "time") and e.table.kind == main
+        return self.home(e) == (main, sub_) or main != "KIN" and sub_ in ("cmp", "time") and self.home(e)[0] == main
 
     def here(self):
         """The files in the list of the visible tab"""
@@ -4005,14 +4132,15 @@ class Main(QMainWindow):
         return [e for e in self.here() if e.use and e.result and kind in (None, e.table.kind)]
 
     def shown(self):
-        """The files in the plot: the selected one in the sub-tab of an instrument and in Transient, elsewhere the ticked ones"""
-        if self.tabs.place[1] in (*INSTRUMENTS, "time"):
+        """The files in the plot: the selected one in the sub-tabs of ONE_FILE, elsewhere the ticked ones"""
+        if self.tabs.place[1] in ONE_FILE:
             return [cur] if (cur := self.current()) is not None else []
         return self.ticked()
 
     def place_for(self, new):
         """The tab to show after these files were opened"""
-        if self.tabs.place[0] != "all" and all(self.belongs(e) for e in new):
+        seen = self.tabs.place != ("RV", "cmp") or len(self.rv_shown(new)) == len(new)       # there the plot shows R–V loops or the endurance
+        if self.tabs.place[0] != "all" and all(self.belongs(e) for e in new) and seen:
             return self.tabs.place
         homes = {self.home(e) for e in new}
         mains = {main for main, _ in homes}
@@ -4024,6 +4152,7 @@ class Main(QMainWindow):
         here = self.here()
         cur = next((e for e in (keep, self.last.get(self.tabs.place), *here) if e in here), None)
         self.files.clearSelection()
+        self.names.set([e.label for e in here])
         for i, e in enumerate(self.entries):
             self.files.setRowHidden(i, e not in here)
         if cur is not None:
@@ -4084,7 +4213,7 @@ class Main(QMainWindow):
             it = self.files.item(i, 4)
             it.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
             warn = e.result and any(k in n for n in e.result.notes for k in (
-                "cannot", "does not", "Clipped", "no write width", "Unit", "No switching", "not reliable", "not a small", "leaks more"))
+                "cannot", "does not", "Clipped", "no write width", "Unit", "No switching", "not reliable", "not a small", "leaks more", "not clearly"))
             warn = warn or e.table.kind == "IV" and any(k in n for n in e.result.notes for k in ("compliance", "breakdown"))
             text, color = (("Needs values", AMBER) if e.table.kind == "IV" and e.needs_input else ("Check note", AMBER) if warn else ("OK", GREEN)) if e.result else \
                 (("Needs values", AMBER) if e.needs_input else ("Error", REDTXT))
@@ -4193,13 +4322,17 @@ class Main(QMainWindow):
     def chosen(self, box, main, items, first=None):
         """Key that a list shows: what the user chose there in this tab, else first, else the first one of the list"""
         keys = [k for k, _ in items]
-        return next((k for k in (self.wish.get((box, main)), first) if k in keys), keys[0] if keys else None)
+        return next((k for k in (*self.wish.get((box, main), ()), first) if k in keys), keys[0] if keys else None)
+
+    def remember(self, box, key):
+        old = self.wish.get((box, self.tabs.place[0]), [])
+        self.wish[box, self.tabs.place[0]] = [key, *(k for k in old if k != key)]
 
     def fill(self, box, items, first=None):
         """Put these (key, name) pairs into a list"""
         want = self.chosen(box, self.tabs.place[0], items, first)
         box.blockSignals(True)
-        items = [(k, T(text)) for k, text in items]
+        items = [(k, self.with_x(T(text)) if box in (self.show_box, self.quantity) else T(text)) for k, text in items]
         if [(box.itemData(i), box.itemText(i)) for i in range(box.count())] != items:
             box.clear()
             for k, text in items:
@@ -4209,7 +4342,7 @@ class Main(QMainWindow):
 
     def choose(self, box, key):
         """The same as a click on this entry of the list"""
-        self.wish[box, self.tabs.place[0]] = key
+        self.remember(box, key)
         box.setCurrentIndex(box.findData(key))
 
     @staticmethod
@@ -4239,8 +4372,19 @@ class Main(QMainWindow):
     @staticmethod
     def iv_options(files):
         have = [k for k, *_ in iv.VIEWS if any(iv.series(e.result, k) for e in files)]
-        pairs = (("J|logJ", "J–E, linear and log"), ("I|logI", "I–V, linear and log"))
+        pairs = (("J|logJ", "J–E, linear and log"), ("JV|logJV", "J–V, linear and log"), ("I|logI", "I–V, linear and log"))
         return [(k, menu) for k, menu, *_ in iv.VIEWS if k in have] + [x for x in pairs if x[0].split("|")[0] in have]
+
+    def rv_shown(self, files, view=None):
+        """Of these files of tunnel junctions, those that belong to the chosen plot: R-V loops, or R against the cycles"""
+        kind = "RC" if fr.is_cycling(view or self.rv_show.currentData()) else "RV"
+        return [e for e in files if e.table.kind == kind]
+
+    def loop_looks(self, files):
+        """DC IV and R–V. One file: a color for every loop, or for each of the two states. Several files: the color of the file"""
+        if len(files) == 1 and (n := 2 if files[0].table.kind == "RC" else len(files[0].result.loops)) > 1:
+            return [(*c, files[0].mark) for c in fc.curve_colors(self.palette_now()[1], n, self.spread.isChecked(), self.reverse.isChecked())]
+        return self.looks(files)
 
     @staticmethod
     def kin_options(files):
@@ -4264,6 +4408,10 @@ class Main(QMainWindow):
             self.fill(self.cv_show, self.cv_options(files))
         elif view == "iv":
             self.fill(self.iv_show, self.iv_options(files))
+            self.fill(self.rv_loop, iv.choices([e.result for e in files]))
+        elif view == "rv":
+            self.fill(self.rv_show, fr.views([e.result for e in files]), fr.usual([e.result for e in files]))
+            self.fill(self.rv_loop, fr.choices([e.result for e in files]))
         elif view == "kin":
             self.fill(self.kin_y, self.kin_options(self.kin_ready()), "dP")
         elif view in ("fit", "done"):
@@ -4297,11 +4445,13 @@ class Main(QMainWindow):
                 t = t[t > 0]
                 return t.size and t.max() > 50 * t.min()
             self.tan_log.setChecked(any(wide(e.result.series["tan"]) for e in self.shown() if e.result and e.table.kind == "CV" and "tan" in e.result.series))
-        self.geo.setVisible(view not in ("fit", "done"))           # curves that are divided by their last value need no area
+        no_area = view in ("fit", "done") or self.tabs.place == ("RV", "end")
+        self.geo.setVisible(not no_area)                           # curves that are divided by their last value need no area
+        self.geo.setTitle(T("Set area" if view in ("rv", "kin") else "Set area and thickness"))
         for w in self.thick_row:
-            w.setVisible(view != "kin")
-        self.files.setColumnHidden(2, view in ("fit", "done"))
-        self.files.setColumnHidden(3, view in ("kin", "fit", "done"))
+            w.setVisible(view not in ("kin", "rv"))
+        self.files.setColumnHidden(2, no_area)
+        self.files.setColumnHidden(3, view in ("rv", "kin", "fit", "done"))
         self.pund_box.setVisible(main == "PUND")
         self.b_export.setEnabled(bool(self.ticked()))
         self.b_remove.setEnabled(cur is not None)
@@ -4325,10 +4475,11 @@ class Main(QMainWindow):
         """Results of the files in the list. FM-Endurance: the cycles of the selected file. Kinetics → Data: the runs of the selected sweep"""
         def text(v):
             return "–" if v != v else f"{v:.4g}".replace("-", "−")
-        cur, view, bold, tips, words = self.current(), self.tabs.view, None, {}, (0,)       # words: columns with text, not numbers
+        cur, view, bold, tips, words = self.current(), self.tabs.view, set(), {}, (0,)       # words: columns with text, not numbers
 
         def listed(*kinds):
             return [e for e in self.here() if e.result and (e.use or e is cur) and e.table.kind in kinds]
+        cycling = view == "rv" and (self.tabs.place[1] == "end" or fr.is_cycling(self.rv_show.currentData()))
         if view == "fm":
             runs = listed("FM")
             e = cur if cur in runs else runs[0] if len(runs) == 1 else None                # one file only: no need to select it
@@ -4343,13 +4494,35 @@ class Main(QMainWindow):
             heads, runs = ["Measurement"] + [a + (f"\n({u})" if u else "") for _, a, u in CV_PARAMETERS], listed("CV")
             rows = [[e.label] + [text(e.result.params[k]) for k, *_ in CV_PARAMETERS] for e in runs]
         elif view == "iv":
-            runs, at = listed("IV"), f"{self.iv_field.value():g}"
+            runs, at = [(e, x) for e in listed("IV") for x in e.result.loops], f"{self.iv_field.value():g}"
+            many = any(len(e.result.loops) > 1 for e, _ in runs)
             cols = [("V max\n(V)", "V_max"), ("I at V max\n(A)", "I_max"), ("V min\n(V)", "V_min"), ("I at V min\n(A)", "I_min")]
-            if any(e.result.J is not None and e.result.E is not None for e in runs):
+            if any(e.result.J is not None and e.result.E is not None for e, _ in runs):
                 cols += [("E max\n(MV/cm)", "E_max"), ("J at E max\n(A/cm²)", "J_max"), ("E min\n(MV/cm)", "E_min"), ("J at E min\n(A/cm²)", "J_min"),
                          (f"|J| at +{at} MV/cm\n(A/cm²)", "J_at_pos"), (f"|J| at −{at} MV/cm\n(A/cm²)", "J_at_neg")]
-            heads = ["Measurement", *(h for h, _ in cols)]
-            rows = [[e.label, *(text(e.result.params[k]) for _, k in cols)] for e in runs]
+            heads = ["Measurement", *["Loop"] * many, *(h for h, _ in cols)]
+            rows = [[e.label, *[str(x.number)] * many, *(text(x.params[k]) for _, k in cols)] for e, x in runs]
+            bold = {i for i, (e, _) in enumerate(runs) if e is cur}
+        elif cycling:
+            runs = listed("RC")
+            e = cur if cur in runs else runs[0] if len(runs) == 1 else None
+            r = e.result if e else None
+            states = [(name, x * f, pre) for (name, x), (f, pre) in zip(r.states, fr.prefixes(*(x for _, x in r.states)))] if r else []
+            heads = ["Cycles", *(f"{name}\n({pre}Ω)" for name, _, pre in states)] + ["HRS / LRS"] * bool(r and r.both)
+            rows = [[f"{n:.6g}", *(text(x[i]) for _, x, _ in states), *([text(r.ratio[i])] * r.both)] for i, n in enumerate(r.cycles)] if r else []
+            words = ()
+        elif view == "rv":
+            runs = [(e, x) for e in listed("RV") for x in e.result.loops]
+            both, cm2 = ("R_pos", "R_neg"), lambda e: e.result.area_cm2 or np.nan
+            unit_of = {k: u for k, u in zip(both, fr.prefixes(*([x.values[k] for _, x in runs] for k in both)))}
+            cols = [(f"{name}\n({unit_of[k][1] if k in both else ''}{unit})" if unit else name,
+                     lambda e, x, k=k, f=unit_of[k][0] if k in both else 1: x.values[k] * f) for k, name, unit in fr.VALUES]
+            if any(e.result.area_cm2 for e, _ in runs):
+                units = fr.prefixes(*([x.values[k] * cm2(e) for e, x in runs] for k in both))
+                cols += [(f"RA after {sign}V\n({pre}Ω·cm²)", lambda e, x, k=k, f=f: x.values[k] * cm2(e) * f) for sign, k, (f, pre) in zip("+−", both, units)]
+            heads = ["Measurement", "Loop", *(h for h, _ in cols)]
+            rows = [[e.label, str(x.number), *(text(fn(e, x)) for _, fn in cols)] for e, x in runs]
+            bold = {i for i, (e, _) in enumerate(runs) if e is cur}
         elif view == "kin":
             runs, e = [], self.kin_entry()
             r = e.result if e else None
@@ -4401,13 +4574,14 @@ class Main(QMainWindow):
             tips = {(r, c): f"Value written by the tester: {e.table.tester_values[k]:.4g}"
                     for r, e in enumerate(runs) if e.table.kind == "DHM"
                     for c, (k, *_) in enumerate(shown, 1) if k in e.table.tester_values}
-        if view not in ("fm", "kin"):
-            bold = runs.index(cur) if cur in runs else None
+        if view not in ("fm", "iv", "rv", "kin"):
+            bold = {runs.index(cur)} if cur in runs else set()
         self.table.clear()
         self.table.setColumnCount(len(heads))
         self.table.english = heads
         self.table.setHorizontalHeaderLabels([T(x) for x in heads])
         self.table.setRowCount(len(rows))
+        self.table_names.set([row[0] for row in rows])
         for r, row in enumerate(rows):
             for c, t in enumerate(row):
                 it = QTableWidgetItem(T(t) if c and c in words else t)
@@ -4415,11 +4589,21 @@ class Main(QMainWindow):
                     it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if (r, c) in tips:
                     it.setToolTip(T(tips[r, c]))
-                if r == bold:
+                if r in bold:
                     f = it.font()
                     f.setBold(True)
                     it.setFont(f)
                 self.table.setItem(r, c, it)
+        # long file names leave room for the values: the whole name is in the tooltip
+        head = self.table.horizontalHeader()
+        if self.table.columnCount():
+            head.setSectionResizeMode(0, QHeaderView.Interactive)
+            self.table.resizeColumnToContents(0)
+            room = max(220, self.table.viewport().width() - 20 - sum(self.table.columnWidth(c) for c in range(1, len(heads))))
+            if len(heads) > 1 and self.table.columnWidth(0) > room:
+                self.table.setColumnWidth(0, room)
+                for r, row in enumerate(rows):
+                    self.table.item(r, 0).setToolTip(row[0])
 
     def tab_changed(self, *_):
         if not self.busy:
@@ -4430,7 +4614,7 @@ class Main(QMainWindow):
         """What to do in a tab that has nothing to show"""
         main, sub_ = self.tabs.place
         if not self.entries and main == "all":
-            return ("Open DHM, PUND, FM-Endurance, C–V or DC IV files, or drop them here.\n"
+            return ("Open DHM, PUND, FM-Endurance, C–V, DC IV or R–V files, or drop them here.\n"
                     "Switching kinetics from a Keithley 4200A: tab Kinetics.\n\n.dat   .csv   .txt   .xlsx   .xls")
         if main == "KIN" and not self.here():
             return {"data": "1. Split the Excel files of the Keithley.\n2. Process the text files.",
@@ -4438,9 +4622,12 @@ class Main(QMainWindow):
                     "cmp": "Open curves that were saved in the sub-tab Fitting with “Save fitted curves…”.\nThey are plotted together, without a new fit."}[sub_]
         if self.here():
             cur = self.current()
-            if sub_ in (*INSTRUMENTS, "time") and cur is not None and not cur.result:
+            if sub_ in ONE_FILE and cur is not None and not cur.result:
                 return cur.error
             return "Tick the files in the list that you want to see here.\nFiles with an error in the Status column cannot be plotted."
+        if sub_ == "end":
+            return ("No file with R against cycles is open.\n\nOpen one with “Open files…”, or drop it here.\n"
+                    "FerroView finds the columns with the cycles and with R by itself.")
         _, name, subs = next(t for t in TABS if t[0] == main)
         where = f" of the {dict(subs)[sub_]}" if sub_ in INSTRUMENTS else ""
         return f"No {name} file{where} is open.\n\nOpen one with “Open files…”, or drop it here."
@@ -4449,14 +4636,15 @@ class Main(QMainWindow):
         (main, _), key, cur = self.tabs.place, self.tabs.view, self.current()
         files, show = [e for e in self.shown() if e.result], self.show_box.currentData()
         wave = key == "kin" and self.kin_show.currentData().startswith("wave")
-        lists = {self.show_box: key == "loop" or key == "all" and any(e.table.kind in ("DHM", "PUND") for e in files), self.quantity: key == "compare",
+        lists = {self.show_box: key == "loop" or key == "all" and any(e.table.kind in ("DHM", "PUND") for e in files), self.quantity: key == "compare", self.loop_x: key == "loop" and show != "time" or key == "compare",
                  self.fm_show: key == "fm", self.cv_show: key == "cv", self.cv_x: key == "cv", self.iv_show: key == "iv",
-                 self.kin_show: key == "kin", self.fit_show: key in ("fit", "done")}
+                 self.rv_show: key == "rv", self.kin_show: key == "kin", self.fit_show: key in ("fit", "done")}
         for w, on in lists.items():
             w.setVisible(on and bool(files) and w.count() > 0)
         self.show_label.setVisible(any(on and bool(files) and w.count() for w, on in lists.items()))
-        for w in (self.loop_label, self.loop_box):
-            w.setVisible(main == "DHM" and self.loop_box.count() > 1 and bool(files))
+        for w, on in ((self.loop_box, main == "DHM"), (self.rv_loop, key == "iv" or key == "rv" and not fr.is_cycling(self.rv_show.currentData()))):
+            w.setVisible(on and w.count() > 1 and bool(files))
+        self.loop_label.setVisible(not (self.loop_box.isHidden() and self.rv_loop.isHidden()))
         self.kin_y.setVisible(key == "kin" and bool(self.kin_y.count()) and "kin" in self.kin_show.currentData())
         for w in (self.kin_window, self.kin_full, *self.kin_labels):
             w.setVisible(key == "kin" and not wave and bool(files))
@@ -4544,8 +4732,14 @@ class Main(QMainWindow):
             plot.redraw(side_by_side(self.cv_show.currentData().split("|"), lambda ax, part: pp.draw_cv(ax, items, style(), part, looks),
                                      lambda part: 110 if part == "eps+tan" else 60))
         elif key == "iv":
-            items, looks = self.legend_items(files), self.looks(files)
-            plot.redraw(side_by_side(self.iv_show.currentData().split("|"), lambda ax, part: pp.draw_iv(ax, items, style(), part, looks)))
+            items, looks, loop = self.legend_items(files), self.loop_looks(files), self.rv_loop.currentData()
+            plot.redraw(side_by_side(self.iv_show.currentData().split("|"), lambda ax, part: pp.draw_iv(ax, items, style(), part, looks, loop)))
+        elif key == "rv":
+            self.fill_table()                                         # in Compare the list also decides which files are in the table
+            files, view = self.rv_shown(files), self.rv_show.currentData()
+            items, looks, loop = self.legend_items(files), self.loop_looks(files), self.rv_loop.currentData()
+            plot.redraw(side_by_side([view], lambda ax, part: pp.draw_rc(ax, items, style(), part, looks) if fr.is_cycling(part) else
+                                     pp.draw_rv(ax, items, style(), part, looks, loop)))
         elif key in ("fit", "done"):
             name, parts = ff.OWN if key == "done" else self.fit_name(), self.fit_parts(files)
 
@@ -4642,7 +4836,7 @@ class Main(QMainWindow):
         files, main = [e for e in self.shown() if e.result], self.tabs.place[0]
         on = [ax for ax in self.visible_plot().fig.axes if ax.axison]
         zoom = [None if (ax.get_xlim(), ax.get_ylim()) == getattr(ax, "fv_home", None) else (ax.get_xlim(), ax.get_ylim()) for ax in on]
-        kind = {"P": "P-E", "J": "J-E", "both": "P-E and J-E"}
+        kind = {k: self.with_x(v) for k, v in {"P": "P-E", "J": "J-E", "both": "P-E and J-E"}.items()}
         pages, tables, items, looks = [], [], self.legend_items(files) if files else [], self.looks(files)
 
         def add(fig, name, sheet, *title):
@@ -4652,7 +4846,7 @@ class Main(QMainWindow):
 
         def data(entries, time=False):
             opt = {k: v for k, v in self.time_options().items() if k != "pair"}
-            both = fx.origin_tables([(e.title, e.table, e.result) for e in entries if e.result], **opt)
+            both = fx.origin_tables([(e.title, e.table, e.result) for e in entries if e.result], against=self.loop_x.currentData(), **opt)
             tables.extend(both[2:] if time else both[:2])                # everything against time, or the loops
         if key == "loop" and show != "time":
             name = cur.title
@@ -4689,10 +4883,20 @@ class Main(QMainWindow):
                 add(pp.cv_figure(items, st, q, looks), name, q)
             tables.append(("C-V", fx.cv_table(items)))
         elif key == "iv":
-            name = "DC IV"
+            name, looks = "DC IV", self.loop_looks(files)
             for q in self.iv_show.currentData().split("|"):
-                add(pp.iv_figure(items, st, q, looks), name, next(m for k, m, *_ in iv.VIEWS if k == q).replace("–", "-").replace("|", "").replace(", log scale", " log"), files[0].legend)
+                add(pp.iv_figure(items, st, q, looks, self.rv_loop.currentData()), name, next(m for k, m, *_ in iv.VIEWS if k == q).replace("–", "-").replace("|", "").replace(", log scale", " log"), files[0].legend)
             tables.append(("I-V", iv.table(items)))
+        elif key == "rv":
+            files, q = self.rv_shown(files), self.rv_show.currentData()
+            items, looks = self.legend_items(files), self.loop_looks(files)
+            name = files[0].label if len(files) == 1 else "R-V"
+            if fr.is_cycling(q):
+                add(pp.rc_figure(items, st, q, looks), name, "HRS-LRS" if q == "ratio" else "Endurance", files[0].legend)
+                tables.append(("R-Endurance", fr.cycling_table(items)))
+            else:
+                add(pp.rv_figure(items, st, q, looks, self.rv_loop.currentData()), name, {"I": "Read current"}.get(q, q.removeprefix("log") + "-V" + " log" * q.startswith("log")), files[0].legend)
+                tables.append(("R-V", fr.table(items)))
         elif key in ("fit", "done"):
             model, name = ff.OWN if key == "done" else self.fit_name(), "Fitting" if key == "fit" else "Fitted curves"
             for q in self.fit_parts(files):
@@ -4867,7 +5071,7 @@ def self_test(folder=None):
             assert fe_lang.now == code and (T("Open files…") != "Open files…") == (code != "en"), f"texts in {code}"
             assert code == "en" or QApplication.translate("QPlatformTheme", "Cancel") != "Cancel", f"Qt texts in {code}"
         win = Main(settings)
-        for name in ("GUIDE.md", "GUIDE_zh.md", "languages.csv", MANUAL, "LICENSE", "THIRD_PARTY_NOTICES.txt", "ferroview.ico"):
+        for name in ("GUIDE.md", *(f"GUIDE_{code}.md" for code in list(fe_lang.languages())[1:]), MANUAL, "LICENSE", "THIRD_PARTY_NOTICES.txt", "ferroview.ico"):
             assert (HERE / name).exists(), f"{name} is missing"
         import fe_send
         if sys.platform == "win32":
@@ -4893,7 +5097,7 @@ def self_test(folder=None):
         assert win.entries[0].table.path.name in win.windowTitle()
         kinds = {e.table.kind for e in win.entries if e.result}
         for e in win.entries:
-            if e.table.kind == "IV":
+            if e.table.kind in ("IV", "RV"):
                 e.area, e.thick = 1256.64, 60
         win.recalculate()
         win.tabs.go("KIN", "fit")
@@ -4903,7 +5107,7 @@ def self_test(folder=None):
         ff.save_fitted(fits[0].result, fits[0].label, win.fit_name(), Path(d) / "fitted.txt")
         win.add_files([Path(d) / "fitted.txt"], remember=False)
         kinds = {e.table.kind for e in win.entries if e.result}
-        assert kinds == {"PUND", "DHM", "FM", "CV", "IV", "KIN", "FIT", "DONE"}, f"kinds of files: {kinds}"
+        assert kinds == {"PUND", "DHM", "FM", "CV", "IV", "RV", "RC", "KIN", "FIT", "DONE"}, f"kinds of files: {kinds}"
         sent = 0
         for main, _, subs in TABS:
             for sub, _ in subs or [("", "")]:

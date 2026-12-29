@@ -193,7 +193,7 @@ def sheets(tables):
     for name, columns in tables:
         rows = []
         for n, unit, note, v in columns:
-            x = n in ("Time", "Cycles", "Write width") or (n == "E" and name in ("P-E", "J-E")) or (n == "V" and name == "C-V") or (n in ("V", "E") and name == "I-V") or (n == "Write voltage" and name == "Parameters") or name.startswith("Reads") and n == "V"
+            x = n in ("Time", "Cycles", "Write width") or (n == "E" and name in ("P-E", "J-E")) or (n == "V" and name in ("P-V", "J-V")) or (n == "V" and name == "C-V") or (n in ("V", "E") and name == "I-V") or (n == "Write voltage" and name in ("Parameters", "R-V")) or name.startswith("Reads") and n == "V"
             rows.append([flat(n), unit, flat(note), _values(v), "X" if x else "Y"])
         out.append({"name": f"All data {name}"[:31], "columns": rows})
     return out

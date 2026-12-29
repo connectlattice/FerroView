@@ -48,19 +48,14 @@ if ($TestInstaller) {
     $target = Join-Path ([IO.Path]::GetTempPath()) "FerroView installer test"
     $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
     $before = "$target before"
-    $settings = "HKCU:\Software\FerroView\FerroView"
-    Remove-ItemProperty $settings language -ErrorAction SilentlyContinue
-    Start-Checked "Install in a first folder, in Chinese" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/LANG=zh" + "/DIR=`"$before`"")
+    Start-Checked "Install in a first folder" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/DIR=`"$before`"")
     if (-not (Test-Path "$before\FerroView.exe")) { throw "The first installation is missing." }
-    if ((Get-ItemProperty $settings).language -ne "zh") { throw "FerroView would not start in the language chosen in Setup." }
-    Set-ItemProperty $settings language "en"           # as if switched in FerroView
     $desktop = [Environment]::GetFolderPath("Desktop")
     $icon = "$desktop\FerroView $version.lnk"
     if (-not (Test-Path $icon)) { throw "The desktop icon with the version is missing." }
     Copy-Item $icon "$desktop\FerroView.lnk"            # as made by 1.10 and older
     Copy-Item $icon "$desktop\FerroView 1.0.lnk"
     Start-Checked "Install in another folder" "dist\release\FerroView_${version}_Setup.exe" ($quiet + "/CURRENTUSER" + "/DIR=`"$target`"")
-    if ((Get-ItemProperty $settings).language -ne "en") { throw "An update changed the language of FerroView." }
     if (Test-Path "$before\FerroView.exe") { throw "Two versions are installed: the first one was not removed." }
     if (-not (Test-Path $icon)) { throw "The desktop icon with the version is missing after the second installation." }
     if ((Test-Path "$desktop\FerroView.lnk") -or (Test-Path "$desktop\FerroView 1.0.lnk")) { throw "The desktop icon of an older version is still there." }

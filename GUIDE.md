@@ -1,6 +1,6 @@
 # FerroView user guide
 
-FerroView analyzes and plots DHM (hysteresis), PUND, FM-Endurance, C–V, DC IV and switching kinetics. It reads files of aixACCT testers, such as the TF3000, and of the Keithley 4200A and 2636. The PDF manual (Help → User manual) explains the same with pictures.
+FerroView analyzes and plots DHM (hysteresis), PUND, FM-Endurance, C–V, DC IV, R–V (tunnel junctions) and switching kinetics. It reads files of aixACCT testers, such as the TF3000, and of the Keithley 4200A and 2636. The PDF manual (Help → User manual) explains the same with pictures.
 
 ## Use
 
@@ -19,16 +19,13 @@ FerroView analyzes and plots DHM (hysteresis), PUND, FM-Endurance, C–V, DC IV 
 | FM-Endurance | TF3000, Keithley 4200-SCS, Compare |
 | C–V | TF3000, Keithley 4200-SCS, Compare |
 | DC IV | Keithley 2636, Keithley 4200-SCS, Compare |
+| R–V | Loops, Endurance, Compare |
 | Kinetics | Data, Fitting, Compare |
 
 - The selected tab and sub-tab have a green border. FerroView stays there until you click another one. It changes the tab only when you open a new file.
-- The file list shows the files of the selected tab. The tab *All* lists every file. *Apply to all* and *Export…* use the files in the list.
-- The sub-tab of an instrument shows the selected file. *Compare* plots all ticked files together, also from different instruments.
+- The file list shows the files of the selected tab. The tab *All* lists every file. *Apply to all* and *Export…* use the files in the list. When long file names would look the same in the narrow column, only the parts that differ are shown.
+- The sub-tabs of the instruments, and Loops and Endurance, show the selected file. *Compare* plots all ticked files together, also from different instruments.
 - The drop-down lists offer only what the files in the plot have.
-
-## Language
-
-Click **English** or **中文** at the right end of the menu bar. Files, choices and the tab stay as they are. You choose the first language in the installer. Axis labels, exported files and Origin are English in both languages.
 
 ## Area and thickness
 
@@ -48,6 +45,8 @@ The TF3000 and the FM-DHM test of the Keithley measure three loops, A, B and C, 
 - **C − B** (Keithley FM-DHM): only the switching part, for 2Pr. Leakage that is the same in both loops is removed.
 
 All loops are centred as on the TF3000: P at +Vmax and P at −Vmax have the same size. 2Pr does not depend on this.
+
+*against E / against V* above the plot draws P–E and J–E, or P–V and J–V. This also works for PUND.
 
 *Show → V, I and P against time* shows the voltage, the current and the polarization of the loop.
 
@@ -108,9 +107,33 @@ Capacitance, relative permittivity, tan δ and capacitance per area, against V o
 
 ## DC IV
 
-Click **Open DC IV files…**, or drop the files. FerroView looks for columns with voltage and current, such as `AnodeV` and `AnodeI`, `Voltage (V)` and `Current (A)` or `SMUA_V` and `SMUA_I`, and ignores everything else. Files without column names, as from the Keithley 2636, need the voltage in the first column and the current in the second.
+Click **Open DC IV files…**, or drop the files. FerroView looks for columns with voltage and current, such as `AnodeV` and `AnodeI`, `Voltage (V)` and `Current (A)` or `SMUA_V` and `SMUA_I`, and ignores everything else. The text files of our LabVIEW program for the Keithley 2636 have no column names. Their first line ends with a remark that names the columns, with or without the time, and FerroView reads it. Other files without names need the voltage in the first column and the current in the second.
 
-J and E need area and thickness. Until then the plot shows I–V. The table lists the values at the highest and lowest voltage, and |J| at a field that you choose. A note appears if the current stays at one value (compliance) or jumps (switching or breakdown).
+When a file holds several loops, every loop has its own color. Choose under *Loop* all loops, the last one or a single one. The table has one row for every loop.
+
+J needs the area and E the thickness. Without them the plot shows I–V; with the area alone it shows J–V. The table lists the values at the highest and lowest voltage, and |J| at a field that you choose. A note appears if the current stays at one value (compliance) or jumps (switching or breakdown).
+
+## R–V
+
+For ferroelectric tunnel junctions (FTJ). After every write pulse, the current is read at a small voltage, for example −0.1 V. R is the read voltage divided by this current.
+
+**Loops** shows R against the write voltage; every loop of the selected file has its own color. Choose under *Loop* all loops, the last one or a single one. *Show* also has a log scale, the read current, and RA (resistance × area) when the area is known. The table has one row for every loop:
+
+- **R after +V, R after −V:** median of the reads on the way back from the highest and from the lowest write voltage to 0 V.
+- **HRS / LRS:** the higher one of these two resistances divided by the lower one. **TER** = (HRS − LRS) / LRS.
+- **V switch +, V switch −:** the write voltage where R passes the middle between both states on a log scale. A dash means that there is no clear step. This is usual for *V switch +* in the first loop, because its state at the start is not known.
+
+**Endurance** shows R of both states against the cycles, HRS / LRS against the cycles, and R from state to state. For a linear axis of the cycles, open Graph properties → Axes. A note says after how many cycles HRS / LRS is less than half of its first value.
+
+**Compare** plots the ticked files together. *Show* decides whether you see R–V loops or the endurance. The legend shows only the parts of the file names that differ.
+
+**Files:** FerroView reads the text files (`.txt`) that our LabVIEW program for the Keithley 2636 writes, and other tables as text or Excel. It finds by itself which column holds the cycles, R, the current and the voltages:
+
+1. from names above the columns, such as `Cycles`, `HRS (Ohm)`, `Write voltage (V)`, `Resistance (MOhm)`, or in Chinese, such as `循环次数` and `电阻(Ω)`;
+2. from the remark at the end of the first line, such as `RV测试数据，时间(s)，输出电压(V)…`;
+3. from the numbers: the column that counts up holds the cycles, large positive numbers are R.
+
+If a file holds the current and not R, the read voltage is needed too. FerroView takes it from the waveform, from a column, or from the file name: the smallest voltage in it, for example `_-0.1V_`.
 
 ## Switching kinetics
 
@@ -207,6 +230,7 @@ The program contains no measurement data.
 - **FM-DHM, A and C joined:** second half of C (0 → +V → 0), then second half of A (0 → −V → 0). The mean current of this loop is subtracted. **C − B:** the integral of the current difference in the first halves (0 → −V → 0), where C switches and B does not.
 - **Centre:** P(+Vmax) = −P(−Vmax), as on the TF3000.
 - **Area:** if you type another area than the tester used, P of an aixACCT file is multiplied by the area of the tester and divided by yours.
+- **R–V:** R = V(read) / I(read). TER = (HRS − LRS) / LRS, in %. RA = R × area. The switching voltages are where R passes √(HRS × LRS).
 - *First zero crossing* takes PUND Pr and Ec from the first zero crossing anywhere in the data, as older MATLAB scripts did.
 
 **KAI, NLS and SNNG:** KAI is f(t) = 1 − exp[−(t/t₀)ⁿ]. NLS is f(t) = ∫ {1 − exp[−(t/t₀)²]} F(log t₀) d(log t₀) with the Lorentzian F = (1/π) · w / [(log t₀ − log t₁)² + w²]. SNNG is f(t) = 1 − exp[−2πd v² N(∞) α m ∫ τ^(m−1) (t − τ)² exp(−ατ^m) dτ], τpeak = [(m − 1)/(mα)]^(1/m), t̄imp = 1/(2v √(d N(∞))). FWHM is the full width at half maximum of df/dlog t: 0.53 decades for KAI with n = 2. Equations: J. Y. Jo et al., Phys. Rev. Lett. 99, 267602 (2007); K. Yazawa et al., Mater. Horiz. 10, 2936 (2023); R. Guido et al., Adv. Sci. 11, 2308797 (2024); Y. Yang et al., Adv. Funct. Mater., 10.1002/adfm.202511380.

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.14, 29 December 2026
+
+- **New tab R–V** for ferroelectric tunnel junctions, with the sub-tabs *Loops*, *Endurance* and *Compare*
+- **R–V loops:** the resistance after every write pulse against the write voltage; every loop has its own color. Linear and log scale, read current, and RA (resistance × area) when the area is known. The table lists for every loop R after the positive and after the negative pulses, HRS / LRS, TER and both switching voltages
+- **Endurance of tunnel junctions:** R of both states against the cycles, HRS / LRS against the cycles, and R from state to state. Tested only with made-up files
+- **FerroView finds the columns of these files by itself:** from names in English or Chinese, from the remark that the LabVIEW program for the Keithley 2636 writes in the first line, or from the numbers
+- **Loops against the voltage:** a list above the plots of DHM and PUND draws P–V and J–V instead of P–E and J–E, also in exported figures and in Origin
+- **DC IV, corrected:** the time was taken for the voltage in files of the Keithley 2636 that hold time, voltage and current. FerroView now reads the remark that names the columns
+- **DC IV, loops:** when a file holds several loops, every loop has its own color. The list *Loop* shows all loops, the last one or a single one, and the table has one row for every loop
+- DC IV: J–V, linear and log. Tables that also have a column for the resistance are recognized. The legend shows only the parts of the file names that differ
+- Graph properties: long names on the page *Axes* are no longer cut off
+- Results table: a long file name is shortened in the middle, so that the values have room. The whole name is shown when the mouse is on it
+- File list: when long names look the same in the narrow column, only the parts that differ are shown
+- Exported figures leave room for long numbers at a log axis, such as 2 × 10⁸
+- **English only:** the Chinese texts, the Chinese guide and the choice of the language are no longer part of FerroView. Versions 1.12 and 1.13 have them. Files with Chinese column names are still read
+
 ## 1.13, 29 December 2026
 
 - **Graph properties:** a new icon behind the magnifier, in every tab (Ctrl+G). One window with three tabs: *Lines and symbols*, *Colors* and *Axes*. The button *Axes…* and the row with the colors above the plot are gone, so the plots are larger

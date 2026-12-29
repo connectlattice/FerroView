@@ -64,8 +64,8 @@ class Measurement:
     path: Path
     index: int
     count: int
-    # "PUND", "DHM", "FM" (fatigue / endurance), "CV", "IV" (DC I-V), "KIN" (switching kinetics), "FIT" (a processed curve of them)
-    # or "DONE" (a curve that was saved together with its fit)
+    # "PUND", "DHM", "FM" (fatigue / endurance), "CV", "IV" (DC I-V), "RV" (R-V loops of a tunnel junction), "RC" (its resistance against
+    # the cycles), "KIN" (switching kinetics), "FIT" (a processed curve of them) or "DONE" (a curve that was saved together with its fit)
     kind: str
     sets: list             # PUND: the pulses in file order. DHM: the loops
     meta: dict = field(default_factory=dict)
@@ -86,7 +86,7 @@ class Measurement:
 
     @property
     def needs_thickness(self) -> bool:
-        return not (self.kind in ("KIN", "FIT", "DONE") or self.kind == "FM" and self.charge)
+        return not (self.kind in ("RV", "RC", "KIN", "FIT", "DONE") or self.kind == "FM" and self.charge)
 
     @property
     def instrument(self) -> str:
@@ -96,7 +96,7 @@ class Measurement:
             return "k2636"
         if "4200" in name or self.charge or self.kind == "KIN":
             return "k4200"
-        return "" if self.kind == "IV" else "tf"
+        return "" if self.kind in ("IV", "RV", "RC") else "tf"
 
     @property
     def conditions(self) -> str:
@@ -106,8 +106,11 @@ class Measurement:
             return f"{len(self.sets)} run" + ("s" if len(self.sets) != 1 else "")
         if self.kind in ("FIT", "DONE"):
             return f"{len(self.sets[0].t)} widths"
-        if self.kind == "IV":
-            lo, hi = (float(f(self.sets[0][0])) for f in (np.min, np.max))
+        if self.kind == "RC":
+            return f"{float(f'{self.sets[0].cycles.max():.3g}'):g} cycles".replace("e+0", "e").replace("e+", "e")
+        if self.kind in ("IV", "RV"):
+            v = self.sets[0][0] if self.kind == "IV" else self.sets[0].V
+            lo, hi = float(np.min(v)), float(np.max(v))
             return f"±{hi:g} V" if abs(lo + hi) < 1e-6 else f"{lo:g} to {hi:g} V".replace("-", "−")
         fm = self.kind == "FM"
         if self.kind == "CV":
@@ -313,11 +316,13 @@ def _read_text(path: Path) -> str:
     raw = path.read_bytes()
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return raw.decode("utf-16")
-    for enc in ("utf-8-sig", "cp1252"):
+    for enc in ("utf-8-sig", "gb18030", "cp1252"):
         try:
-            return raw.decode(enc)
+            text = raw.decode(enc)
         except UnicodeDecodeError:
-            pass
+            continue
+        if enc != "gb18030" or re.search("时间|电压|电流|数据|测试", text):          # Chinese Windows
+            return text
     return raw.decode("latin-1")
 
 

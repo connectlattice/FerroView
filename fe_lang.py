@@ -2,9 +2,10 @@
 # Copyright (C) 2026 Shahbaz Afzal and the FerroView contributors
 """The language of the window.
 
-The code holds every text in English and shows it with T("..."). languages.csv holds the translations: one row for every text, one
-column for every language. A new language is a new column with "code name" in its first row, for example "ur اردو". Languages that
-are written from right to left turn the window around.
+The code holds every text in English and shows it with T("..."). FerroView is offered in English only: versions 1.12 and 1.13 also had
+Chinese. To offer another language, put its table languages.csv beside this file and its code into OFFERED. The table has one row for
+every text and one column for every language, with "code name" in its first row, for example "ur اردو". Languages that are written from
+right to left turn the window around.
 
 {0}, {1} ... in the table stand for parts that change: a number, the name of a file, or another text of the table. A text that is
 not in the table is shown in English.
@@ -17,6 +18,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+OFFERED = ("en",)                        # codes of the languages
 FILE = Path(__file__).resolve().parent / "languages.csv"
 NO_SPACES = ("zh", "ja")                 # no space between two sentences
 now = "en"
@@ -30,11 +32,12 @@ def _rows():
 
 
 def languages():
-    """{"en": "English", "zh": "中文"}"""
+    """{code: name} of the languages that can be chosen, for example {"en": "English", "ur": "اردو"}"""
     try:
-        return dict(c.split(" ", 1) for c in _rows()[0] if " " in c)
+        names = dict(c.split(" ", 1) for c in _rows()[0] if " " in c)
     except (OSError, IndexError, ValueError):
-        return {"en": "English"}
+        names = {}
+    return {"en": "English"} | {code: name for code, name in names.items() if code in OFFERED}
 
 
 def use(code):

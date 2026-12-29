@@ -88,20 +88,14 @@ def pictures():
     shot("main", w)
     row, sub_ = place(w, w.files.viewport()), w.tabs.subs["PUND"]
     spots = [(row.x() + 11, row.y() + 72), (row.x() + 190, row.y() + 72), (place(w, w.geo).center().x(), place(w, w.geo).y() + 60),
-             (place(w, w.pund_box).center().x(), place(w, w.pund_box).y() + 38), (place(w, w.tabs.main).x() + 560, place(w, w.tabs.main).center().y()),
+             (place(w, w.pund_box).center().x(), place(w, w.pund_box).y() + 38), (place(w, w.tabs.main).x() + w.tabs.main.tabRect(w.tabs.main.count() - 1).right() + 24, place(w, w.tabs.main).center().y()),
              (place(w, sub_).x() + 480, place(w, sub_).center().y()), (place(w, w.visible_plot().bar).x() + 222, place(w, w.show_box).center().y()),
              (place(w, w.show_box).x() - 66, place(w, w.show_box).center().y()),
              (place(w, w.note).right() - 30, place(w, w.note).center().y()), (place(w, w.table).x() + 380, place(w, w.table).bottom() - 34),
-             (place(w, w.b_export).center().x(), place(w, w.b_export).bottom() + 22), (place(w, w.language_bar).x() - 22, place(w, w.language_bar).center().y())]
+             (place(w, w.b_export).center().x(), place(w, w.b_export).bottom() + 22)]
     marks = ",".join(f"{n}/{x / w.width():.4f}/{y / w.height():.4f}" for n, (x, y) in enumerate(spots, 1))
     Path("img/marks.tex").write_text(rf"\def\marks{{{marks}}}" + "\n")
-    w.set_language("zh")
-    zh = qt.fv_window
-    zh.strip.set_text(w.strip.toolTip())
-    go()
-    zh.grab().save("img/chinese.png")
-    zh.set_language("en")
-    qt.fv_window.close()
+    w.close()
 
     # ---- hysteresis and PUND
     w = window(TF)
@@ -126,7 +120,7 @@ def pictures():
     c.show()
     shot("calc", c)
     c.close()
-    w.new_version("v1.14", "")
+    w.new_version("v1.15", "")
     shot("update", w.update_message)
     w.update_message.close()
     w.close()
@@ -206,6 +200,16 @@ def pictures():
     w.tabs.go("IV", "cmp")
     w.iv_show.setCurrentIndex(w.iv_show.findData("J|logJ"))
     shot("iv", w)
+    w.close()
+    w = window([D / "IV_loops_1.5V_Delay-0.2.txt"], size=(1500, 860))
+    shot("ivloops", w)
+    w.close()
+    w = window(sorted(D.glob("*_2V_*.txt")), size=(1500, 860))
+    shot("rv", w)
+    w.close()
+    w = window(sorted(D.glob("R_cycles_*.txt")), size=(1500, 860))
+    w.tabs.go("RV", "cmp")
+    shot("rcycles", w)
     w.close()
     w = window([])
     w.diam.setText("40")

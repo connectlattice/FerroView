@@ -22,17 +22,8 @@ Viridis, Plasma, Inferno and Magma were made by Nathaniel J. Smith, Stefan van d
 INSTALLER = """Installer
 ---------
 The installer is made with Inno Setup, Copyright (C) 1997-2026 Jordan Russell, Portions Copyright (C) 2000-2026
-Martijn Laan (https://jrsoftware.org). Its Chinese texts come from
-https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation:
-
+Martijn Laan (https://jrsoftware.org).
 """
-
-
-def installer():
-    """With the license that stands at the top of the Chinese texts"""
-    lines = (ROOT / "tools" / "ChineseSimplified.isl").read_text(encoding="utf-8-sig").splitlines()
-    a, b = lines.index("; MIT License"), next(i for i, x in enumerate(lines) if x.startswith("; *** "))
-    return INSTALLER + "\n".join(x[2:] for x in lines[a:b]).strip() + "\n"
 
 
 def closure(names):
@@ -56,7 +47,7 @@ def main():
     out = ["FerroView includes the software listed here. Each part keeps its own license.",
            "FerroView itself is licensed under the GNU GPL version 3, see LICENSE.\n",
            f"Python {sys.version.split()[0]}\n------\n(c) Python Software Foundation. License: https://docs.python.org/3/license.html\n",
-           OTHER, installer()]
+           OTHER, INSTALLER]
     for key, dist in sorted(closure(names).items()):
         texts = []
         for f in dist.files or []:

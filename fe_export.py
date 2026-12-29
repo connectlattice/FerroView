@@ -16,12 +16,12 @@ from fe_core import CV_QUANTITIES, ENDURANCE, curve_name, pulse_train, pulse_vs_
 # --------------------------------------------------------------------------
 # Plotted data for Origin
 # --------------------------------------------------------------------------
-def origin_tables(items, order="PUND", width_s=None, delay_s=None):
+def origin_tables(items, order="PUND", width_s=None, delay_s=None, against="E"):
     """[(sheet name, [(long name, unit, comment, values), ...]), ...]
 
     items: [(legend text, Measurement, Result), ...]. The numbers and units are those of
     the plots. An empty row separates the branches of a PUND loop and the pulses of a
-    train, so Origin does not join them with a line.
+    train, so Origin does not join them with a line. against: the loops against "E" or "V".
     """
     pe, je = [], []
     trains = {"Voltage_Train": [], "Current_Train": [], "P_vs_U": [], "N_vs_D": [], "DHM_vs_Time": []}
@@ -29,8 +29,9 @@ def origin_tables(items, order="PUND", width_s=None, delay_s=None):
         def branches(a, b):
             return np.concatenate([a, [np.nan], b]) if len(b) else a
         E = branches(r.E_pos, r.E_neg)
-        pe += [("E", "MV/cm", name, E), ("P", "µC/cm²", name, branches(r.P_pos, r.P_neg))]
-        je += [("E", "MV/cm", name, E), ("J", "A/cm²", name, branches(r.J_pos, r.J_neg))]
+        first = ("E", "MV/cm", name, E) if against == "E" else ("V", "V", name, E * r.thickness_nm / 10)
+        pe += [first, ("P", "µC/cm²", name, branches(r.P_pos, r.P_neg))]
+        je += [first, ("J", "A/cm²", name, branches(r.J_pos, r.J_neg))]
         if m.kind == "PUND":
             for sheet, field, n in (("Voltage_Train", "V", 5), ("Current_Train", "I", 4)):
                 t, y, _ = pulse_train(m, field, n, width_s, delay_s)
@@ -52,7 +53,7 @@ def origin_tables(items, order="PUND", width_s=None, delay_s=None):
             ft, ut = pp._time_unit(t[-1])
             fy, uy = pp._current_unit(i)
             trains["DHM_vs_Time"] += [("Time", ut, name, t * ft), ("V", "V", name, v), ("I", uy, name, i * fy), ("P", "µC/cm²", name, p)]
-    return [("P-E", pe), ("J-E", je)] + [(k, v) for k, v in trains.items() if v]
+    return [(f"P-{against}", pe), (f"J-{against}", je)] + [(k, v) for k, v in trains.items() if v]
 
 
 def endurance_table(items):

@@ -26,6 +26,8 @@ MinVersion=10.0
 WizardStyle=modern
 SetupIconFile=ferroview.ico
 WizardSmallImageFile=assets\installer.bmp
+; The left side of the last page, for a screen at 100, 125, 150, 200 and 250 %. Setup takes the one with the best size, so the small letters stay sharp
+WizardImageFile=assets\installer_side_100.bmp,assets\installer_side_125.bmp,assets\installer_side_150.bmp,assets\installer_side_200.bmp,assets\installer_side_250.bmp
 UninstallDisplayIcon={app}\FerroView.exe
 UninstallDisplayName=FerroView
 Compression=lzma2/max

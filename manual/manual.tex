@@ -41,12 +41,20 @@ Southern University of Science and Technology (SUSTech), Shenzhen, China\par\vsp
 \when\par\vspace{12mm}
 \end{titlepage}
 \setcounter{page}{2}
-{\footnotesize\tight\renewcommand{\baselinestretch}{0.93}\selectfont\tableofcontents}
+{\footnotesize\tight\renewcommand{\baselinestretch}{0.88}\selectfont\tableofcontents}
 \vspace{4mm}
 \noindent All pictures show made-up curves, not measured data. The program itself contains no data. Words in \ui{bold sans serif} are buttons, menus and fields in the program.
 \clearpage
 \needspace{8\baselineskip}
-\section{What is new in version 1.12}\label{new}
+\section{What is new in version 1.13}\label{new}
+\begin{tab}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.13\linewidth}@{}}
+  \textbf{Topic} & \textbf{What changed} & \textbf{Read more} \\ \midrule
+  Graph properties & A new icon behind the magnifier, in every tab. The window has three tabs: \ui{Lines and symbols}, \ui{Colors} and \ui{Axes}. The button \emph{Axes\ldots{}} and the row with the colors are gone, so the plots are larger. & Section~\ref{look} \\
+  Lines and symbols & Every plot can be a line, a scatter plot, or line + symbol. The table of symbols is the one of Origin. Size, edge, number of symbols and line width can be set for all curves or for the curve of one file. & Section~\ref{marks} \\
+  Open in Origin & Every graph opens with the same format: the frame of the axes is 80 $\times$ 60~mm, Fixed Factor 1, axis names 18~pt, numbers 12~pt. Repaired for Origin 2024: long ticks, open symbols, gaps between line and symbols, and a line over every text. & Section~\ref{origin} \\
+\end{tab}
+
+\subsection{New in version 1.12}
 \begin{tab}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.13\linewidth}@{}}
   \textbf{Topic} & \textbf{What changed} & \textbf{Read more} \\ \midrule
   Tabs & Every kind of measurement has its own tab: \ui{All}, \ui{DHM}, \ui{PUND}, \ui{FM-Endurance}, \ui{C--V}, \ui{DC IV}, \ui{Kinetics}. The sub-tabs separate the instruments, and \ui{Compare} puts their files together. The selected tab has a green border and stays until you click another one. & Section~\ref{tabs} \\
@@ -133,11 +141,12 @@ Windows \ui{Settings $\rightarrow$ Apps $\rightarrow$ Installed apps $\rightarro
   4 & PUND & Pulse order, and how $P_{\mathrm{r}}$ and $E_{\mathrm{c}}$ are read. Only in the tab \ui{PUND}. \\
   5 & Tabs & The kind of measurement. The green border marks the selected one. \\
   6 & Sub-tabs & The instrument, or \ui{Compare} for the files of all instruments. \\
-  7 & Show, Axes, colors & What is plotted, the axis ranges, and the curve colors. \\
-  8 & Notes & What you should know about the selected file. \\
-  9 & Results & \ui{Copy table} copies all values for Origin or Excel. \\
-  10 & Export\ldots{} & Saves figures and data of the ticked rows. \ui{Open in Origin} is next to it. \\
-  11 & Language & English or Chinese. \\
+  7 & Icons & Whole plot, last view, next view, move, zoom, and \ui{Graph properties}: lines, symbols, colors and axes (Section~\ref{look}). \\
+  8 & Show & What is plotted. \\
+  9 & Notes & What you should know about the selected file. \\
+  10 & Results & \ui{Copy table} copies all values for Origin or Excel. \\
+  11 & Export\ldots{} & Saves figures and data of the ticked rows. \ui{Open in Origin} is next to it. \\
+  12 & Language & English or Chinese. \\
 \end{tab}
 
 \subsection{The four words in the Status column}
@@ -323,7 +332,7 @@ Tab \ui{FM-Endurance}. Choose the quantity under \ui{Show}. The table lists ever
 
 \textbf{$P_{\mathrm{sw}}-P_{\mathrm{nsw}}$} is the switching polarization. For a \code{pundEndurance} file it is $Q_{\mathrm{sw}}$ divided by the area. In \code{summary.csv} of the FM-DHM test, $P_{\mathrm{sw}}$ and $P_{\mathrm{nsw}}$ belong to different polarities, so their difference still contains leakage and is no PUND result.
 
-Filled points show the positive value or $P_{\mathrm{sw}}$; open points show the negative value or $P_{\mathrm{nsw}}$.
+Filled symbols show the positive value or $P_{\mathrm{sw}}$; open symbols show the negative value or $P_{\mathrm{nsw}}$.
 
 \shot{0.80}{keithley_fm}{A \code{pundEndurance} file of the Keithley: wake-up, then fatigue.}
 
@@ -471,24 +480,47 @@ The list \ui{Show} offers the plots that belong to the model: the distribution f
 To fit a curve again, go back to \ui{Fitting}, fit it and save it under the same name.
 
 \needspace{8\baselineskip}
-\section{Axes, colors and legends}\label{look}
+\section{Graph properties}\label{look}
+Click the icon behind the magnifier, or press Ctrl+G. The icon is there in every tab. The window has three tabs. Changes show at once in the plot. They also apply to exported figures and to \ui{Open in Origin}.
+
+\subsection{Lines and symbols}\label{marks}
+\shot{0.60}{graph}{The window \ui{Graph properties}.}
+\begin{itemize}
+  \item \textbf{Type:} \ui{Line}, \ui{Scatter} or \ui{Line + Symbol}. The window shows only the fields that belong to this type.
+  \item \textbf{Line width:} \ui{Automatic} takes the width from the Export window. The arrows make the line thicker or thinner in steps of 0.25~pt.
+  \item \textbf{Symbol:} click the button and choose from the table (Figure~\ref{fig:symbols}). It is the table of Origin: a row for every shape, a column for what is inside. With \ui{Another symbol for every curve}, the first curve gets this symbol and the next curves get the next ones of the table.
+  \item \textbf{Size} and \textbf{Edge thickness} of the symbols are in points.
+  \item \textbf{Symbols at:} \ui{Automatic} shows all points in a scatter plot. On a line it draws only so many symbols that they do not touch, evenly spaced along the curve. The line always goes through all points. \ui{1 of 5 points} draws a symbol at every fifth point.
+  \item \textbf{Curve:} \ui{All curves}, or the curve of one file alone. It is there when the plot shows several files.
+  \item \ui{Reset} brings the usual look back.
+\end{itemize}
+
+\shot{0.33}{symbols}{The table of symbols.\label{fig:symbols}}
+
+Every kind of plot keeps its own settings: hysteresis loops, plots against time, FM-Endurance, C--V, DC IV and kinetics. They are kept for the next start. When a tab shows several kinds of plots, choose one under \ui{Plot}.
+
+When two quantities have the same color, the second one has open symbols, for example $P_{\mathrm{r}}^{-}$ beside $P_{\mathrm{r}}^{+}$. If you choose an open symbol, the second one is filled. In \ui{Fitting}, your data are always symbols and the fits always solid lines.
+
+\shot{0.70}{marks}{\emph{Line + Symbol} with another symbol for every curve.}
+
+\subsection{Colors}\label{colors}
+\begin{itemize}
+  \item \textbf{Palette:} for all curves. \ui{Nature (NPG)} has ten colors often used for figures in Nature journals. Many palettes of Origin are included, such as Candy, Viridis and Maple.
+  \item \textbf{Spread} uses the whole palette, which is good for a series. \textbf{Reverse} turns the order around.
+  \item \textbf{One curve:} click its color in the file list. \ui{All colors from palette} undoes this for all files.
+  \item \textbf{P, J and pulses:} when the plot shows one file, choose their colors here.
+  \item \textbf{Your own palette:} \ui{Tools $\rightarrow$ My palettes\ldots{}}
+\end{itemize}
 
 \subsection{Axes}
-Click \ui{Axes\ldots{}} above the plot. Type \emph{From}, \emph{To} and \emph{Increment}. Empty fields are automatic; the gray number is the present value. A log scale is available for |J| and $\tan\delta$.
+Type \emph{From}, \emph{To} and \emph{Increment}. Empty fields are automatic; the gray number is the present value. A log scale is available for |J| and $\tan\delta$.
 
-After zooming with the magnifier, \ui{Use zoomed view} takes over this range. The house symbol shows everything again.
+After zooming with the magnifier, \ui{Use zoomed view} takes over this range. The house symbol shows everything again. An orange dot on the icon means that an axis of this plot has a fixed range.
 
-\shot{0.75}{axes}{The window \ui{Axes}.}
+\shot{0.68}{axes}{The tab \ui{Axes}.}
 
-\subsection{Colors and legends}\label{colors}
-\begin{itemize}
-  \item \textbf{All curves:} choose a palette under \ui{Colors}. \ui{Nature (NPG)} has ten colors often used for figures in Nature journals. Many palettes of Origin are included, such as Candy, Viridis and Maple.
-  \item \textbf{Spread} uses the whole palette, which is good for a series. \textbf{Reverse} turns the order around.
-  \item \textbf{One curve:} click its color in the file list.
-  \item \textbf{P, J and pulses:} use the small color buttons above the plot.
-  \item \textbf{Your own palette:} \ui{Tools $\rightarrow$ My palettes\ldots{}}
-  \item \textbf{Legend:} it is placed inside the plot where there is room. For your own text, right-click a row and choose \ui{Legend text}.
-\end{itemize}
+\subsection{Legends}
+A legend is placed inside the plot where there is room. For your own text, right-click a row and choose \ui{Legend text}.
 
 \needspace{8\baselineskip}
 \section{Export and Origin}\label{export}
@@ -498,6 +530,7 @@ Open the tab with your files, tick the rows you want, then click \ui{Export}. Th
 \begin{enumerate}
   \item Tick what you want to save.
   \item Set the size, text, lines and resolution. FerroView remembers them. The standard is 80 $\times$ 60~mm, 18~pt labels, 12~pt numbers, a 2~pt frame and 600~dpi.
+  \item \ui{Size of the symbols} makes the symbols smaller or larger than on the screen. 100~\% is the size from \ui{Graph properties}.
   \item Choose the file types. TIFF, JPG and PNG can have up to 1000~dpi. PDF and SVG stay sharp at any size and can be edited. PowerPoint puts all figures in one file.
   \item Choose the folder and click \ui{Export}.
 \end{enumerate}
@@ -507,12 +540,13 @@ If a loop other than \ui{A and C joined} is chosen in the tab \ui{DHM}, the figu
 \subsection{Data for Origin}
 \code{Origin\_data.xlsx} has one sheet per plot. The columns are X, Y, X, Y, and so on. The first three rows are the long name, the unit and the legend text. After importing, set the columns to XY XY. In the sheets FM-Endurance and C-V, each file has one X column followed by all its Y columns.
 
-\subsection{Open in Origin}
+\subsection{Open in Origin}\label{origin}
 If Origin or OriginPro 2021 or later is on the same PC, \ui{Open in Origin} draws the visible plot there. Origin starts by itself if it is closed, which can take half a minute. In an open Origin, a new workbook and a new graph are added to your project.
 
 \begin{itemize}
   \item The graph can be changed like any Origin graph. Its numbers are in the workbook.
-  \item Curves, colors, legend, axis titles, ranges, scales and the second Y axis are taken over. Size, text size and line width are those of the Export window.
+  \item Curves, symbols, colors, legend, axis titles, ranges, scales and the second Y axis are taken over.
+  \item Every graph has the same format, whatever the Export window says: the frame of the axes is 80 $\times$ 60~mm with Fixed Factor 1 (\ui{Plot Details $\rightarrow$ Layer $\rightarrow$ Size}), the axis titles have 18~pt and the numbers 12~pt. The page is 4.092 $\times$ 3.252~inch, or a little wider for long numbers and for a second Y axis.
   \item Shaded parts get thin dashed lines at their ends. Texts can sit a little differently.
 \end{itemize}
 
@@ -649,6 +683,7 @@ When you install a new version, the installer asks for the language again. If yo
   A Keithley file is \emph{neither one loop nor the four pulses} & It is probably a kinetics file. Use the menu \ui{Kinetics}. \\
   The number of kinetics files does not match & Select all text files of one sweep, and only those. Correct the number if a run is missing. \\
   Origin is not found & Start Origin once with a right-click and \ui{Run as administrator}, close it and try again. It has to be Origin 2021 or later. \\
+  A line stands over every text in Origin & Origin 2024 (10.1.0) does this when another program has started it. It is an error of Origin, corrected in Origin 2024b. Save your project, close Origin and click \ui{Open in Origin} again: FerroView opens Origin as a double-click does, and the line is gone. \\
   An Excel file cannot be opened & Close it in Excel first. \\
   The program looks wrong after changing settings & \ui{Tools $\rightarrow$ Reset all settings\ldots{}} \\
 \end{tab}
@@ -666,6 +701,7 @@ Choose \ui{Help $\rightarrow$ Report a problem}, or write to \href{mailto:shahba
   Ctrl+Shift+G & Open the visible plot in Origin \\
   Ctrl+1 to Ctrl+7 & All, DHM, PUND, FM-Endurance, C--V, DC IV, Kinetics \\
   Ctrl+Tab & Next sub-tab \\
+  Ctrl+G & Graph properties: lines, symbols, colors and axes \\
   Ctrl+Shift+A & Axes \\
   Ctrl+0 & Reset zoom \\
   Ctrl+Shift+C & Copy the results table \\

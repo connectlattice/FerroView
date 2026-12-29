@@ -89,7 +89,8 @@ def pictures():
     row, sub_ = place(w, w.files.viewport()), w.tabs.subs["PUND"]
     spots = [(row.x() + 11, row.y() + 72), (row.x() + 190, row.y() + 72), (place(w, w.geo).center().x(), place(w, w.geo).y() + 60),
              (place(w, w.pund_box).center().x(), place(w, w.pund_box).y() + 38), (place(w, w.tabs.main).x() + 560, place(w, w.tabs.main).center().y()),
-             (place(w, sub_).x() + 480, place(w, sub_).center().y()), (place(w, w.show_box).x() - 66, place(w, w.show_box).center().y()),
+             (place(w, sub_).x() + 480, place(w, sub_).center().y()), (place(w, w.visible_plot().bar).x() + 222, place(w, w.show_box).center().y()),
+             (place(w, w.show_box).x() - 66, place(w, w.show_box).center().y()),
              (place(w, w.note).right() - 30, place(w, w.note).center().y()), (place(w, w.table).x() + 380, place(w, w.table).bottom() - 34),
              (place(w, w.b_export).center().x(), place(w, w.b_export).bottom() + 22), (place(w, w.language_bar).x() - 22, place(w, w.language_bar).center().y())]
     marks = ",".join(f"{n}/{x / w.width():.4f}/{y / w.height():.4f}" for n, (x, y) in enumerate(spots, 1))
@@ -113,9 +114,8 @@ def pictures():
     shot("cv", w.tabs)
     w.tabs.go("PUND", "tf")
     w.open_axes()
-    w.axes_dialog.adjustSize()
-    shot("axes", w.axes_dialog)
-    w.axes_dialog.close()
+    shot("axes", w.graph)
+    w.graph.close()
     w.tabs.go("PUND", "cmp")
     d = A.ExportDialog(w)
     d.folder.setText(r"C:\Data\Results")
@@ -126,7 +126,7 @@ def pictures():
     c.show()
     shot("calc", c)
     c.close()
-    w.new_version("v1.13", "")
+    w.new_version("v1.14", "")
     shot("update", w.update_message)
     w.update_message.close()
     w.close()
@@ -141,6 +141,21 @@ def pictures():
     pick(w, "100cyc")
     right("dhm", w)
     shot("tabs", w.tabs, QRect(0, 0, w.tabs.width(), 330))
+    w.tabs.go("DHM", "cmp")
+    for e in w.entries:
+        e.use = e.table.kind != "DHM" or e.label.endswith(("_1cyc", "_100cyc", "_1000cyc"))
+    w.rebuild()
+    w.open_graph()
+    w.graph.put(plot="both", symbol="s", each=True, size=5.5)
+    shot("graph", w.graph)
+    w.graph.choose_symbol()
+    go()
+    table = next(x for x in qt.topLevelWidgets() if isinstance(x, A.SymbolPopup))
+    shot("symbols", table)
+    table.close()
+    shot("marks", w.tabs)
+    w.graph.reset()
+    w.graph.close()
     w.tabs.go("FM", "k4200")
     right("fmdhm", w)
     w.close()

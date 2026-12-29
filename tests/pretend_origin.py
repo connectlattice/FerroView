@@ -7,11 +7,11 @@ import types
 
 SIDE = {"ticks", "thickness", "tickthickness", "mtickthickness", "label.pt", "label.numFormat", "label.color"}
 AXIS = {"from", "to", "inc", "type", "minorTicks", "showAxes", "showLabels"} | SIDE
-LAYER = {"unit", "left", "top", "width", "height", "fixed", "factor", "tickL"} | {f"{a}.{p}" for a in ("x", "y") for p in AXIS} | {f"{a}2.{p}" for a in "xy" for p in SIDE}
+LAYER = {"x.ticklength", "unit", "left", "top", "width", "height", "fixed", "factor", "tickL"} | {f"{a}.{p}" for a in ("x", "y") for p in AXIS} | {f"{a}2.{p}" for a in "xy" for p in SIDE}
 PLOT = {"color", "symbol.size", "symbol.kind", "symbol.interior"}
 TEXT = {"x", "y", "x1", "y1", "fsize", "font", "color", "rotate", "attach", "background"}
-SCRIPTS = [r"sec -poc;?", r"speedmode sm:=off;", r"doc -uw;", r"win -a \w+;?", r"layadd type:=[02]", r"label -(xb|yl|yr) .+", r"label -s -n (Legend) x;", r"layer\.[xy]2?\.label\.font=font\(Arial\);",
-           r"\{range rr=\[(\w+)\](\d+)!(\d+);set rr -w (\d+);set rr -d (\d+)\}"]
+SCRIPTS = [r"sec -poc;?", r"speedmode sm:=off;", r"doc -uw;", r"win -a \w+;?", r"layadd type:=[02]", r"label -(xb|yl|yr) .+", r"label -s -n (Legend) x;", r"(layer\.[xy]2?\.label|\w+)\.font=font\(Arial\);",
+           r"\{range rr=\[(\w+)\](\d+)!(\d+)((?:;set rr -(?:w|d|kf|kh|skip) \d+)+)\}"]
 
 
 class Many(list):
@@ -56,7 +56,9 @@ class Thing:
 
 
 class PageBase(Thing):
-    allowed = {"width", "height", "active"}
+    allowed = {"width", "height", "active", "kar"}
+
+    def GetType(self): return 2 if isinstance(self, WorksheetPage) else 3
 
     def __init__(self, name):
         super().__init__(name)
@@ -134,6 +136,9 @@ class GraphLayer(Thing):
         for name in ("XB", "YL", "Legend") if not page.Layers else ("YR",) if right else ("XB",):              # a new layer may come without some of them
             self.GraphObjects.append(Text(name, self))
 
+    def GetNumProp(self, prop):
+        return self.props.get("tickL", 0.0) if prop == "x.ticklength" else super().GetNumProp(prop)
+
     def SetNumProp(self, prop, v):
         m = re.fullmatch(r"plot(\d+)\.(.+)", prop)
         if m:
@@ -160,13 +165,20 @@ class GraphLayer(Thing):
             self.GraphObjects.append(Text(hit[1] if hit[1] == "Legend" else hit[1].upper(), self))
             self.GraphObjects[-1].Text = script.split(" ", 2)[2]
         elif script.startswith("{range"):
-            self.DataPlots[int(hit[3]) - 1].props |= {"w": int(hit[4]), "d": int(hit[5])}
+            self.DataPlots[int(hit[3]) - 1].props |= {k: int(v) for k, v in re.findall(r"-(\w+) (\d+)", hit[4])}
 
 
 class GraphPage(PageBase):
     def __init__(self, name):
         super().__init__(name)
         self.Layers.append(GraphLayer(self))
+        self.props = {"width": 6600.0, "height": 5100.0, "kar": 1.0}           # keep aspect ratio: on in the template of many users
+
+    def SetNumProp(self, prop, v):
+        if prop in ("width", "height") and self.props["kar"]:
+            other = "height" if prop == "width" else "width"
+            self.props[other] *= v / self.props[prop]
+        super().SetNumProp(prop, v)
 
     def run(self, script, hit):
         if script.startswith("layadd"):

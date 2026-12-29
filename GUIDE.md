@@ -151,26 +151,43 @@ Click **KAI, n = 2**, **KAI, free n**, **NLS** or **SNNG**. Symbols are the data
 
 **Open fitted files…** plots saved curves together, also from different samples and with different models. Nothing is fitted again.
 
-## Axes
+## Graph properties
 
-**Axes…** above the plot sets *From*, *To*, *Increment* and *Minor ticks* for every axis, and log scales. Empty fields are automatic. *Use zoomed view* takes the ranges from the plot after zooming. The settings also apply to exported figures, and last until you close the program.
+The icon behind the magnifier opens this window, in every tab (also Ctrl+G). It has three tabs. Changes show at once. They also apply to exported figures and to Origin.
 
-## Colors and legends
+### Lines and symbols
 
-- **Colors:** a palette for all curves, for example *Nature (NPG)* or the lists of Origin. **Spread** uses the whole palette, good for a series.
+- **Type:** *Line*, *Scatter* or *Line + Symbol*.
+- **Symbol:** the table is the one of Origin, with a row for every shape and a column for what is inside. *Another symbol for every curve* gives the next curves the next symbols of the table.
+- **Size** and **Edge thickness** are in points.
+- **Symbols at:** *Automatic* shows all points in a scatter plot. On a line it draws only so many symbols that they do not touch. *1 of 5 points* draws a symbol at every fifth point.
+- **Curve:** *All curves*, or the curve of one file alone.
+- Every kind of plot keeps its own settings, also for the next start. *Reset* brings the usual look back.
+- When two quantities have the same color, the second one has open symbols, for example Pr− beside Pr+.
+- In *Fitting*, your data are always symbols and the fits always solid lines.
+
+### Colors
+
+- **Palette:** for all curves, for example *Nature (NPG)* or the lists of Origin. **Spread** uses the whole palette, good for a series. *My palettes…* at the end of the list makes your own.
 - **One curve:** click its color in the file list. *From palette* undoes it.
-- **My palettes…** at the end of the list makes your own palettes.
-- **Legends** sit inside the plot where there is room. For your own text, right-click a row and choose *Legend text…*.
+
+### Axes
+
+*From*, *To*, *Increment* and *Minor ticks* for every axis, and log scales. Empty fields are automatic. *Use zoomed view* takes the ranges from the plot after zooming. An orange dot on the icon means that an axis of this plot has a fixed range. The ranges last until you close the program.
+
+## Legends
+
+Legends sit inside the plot where there is room. For your own text, right-click a row and choose *Legend text…*.
 
 ## Export
 
 The window offers only what the ticked files have. **Plotted data for Origin** holds the numbers of the plots under three header rows: name, unit and legend text. After import, set the columns to *XY XY* before plotting (FM-Endurance and C-V: one X column, then all Y columns of that file).
 
-**Figures:** TIFF, JPG, PNG, PDF and SVG, up to 1000 dpi. **PowerPoint** puts all figures in one file.
+**Figures:** TIFF, JPG, PNG, PDF and SVG, up to 1000 dpi. *Size of the symbols* makes all symbols smaller or larger than on the screen. **PowerPoint** puts all figures in one file.
 
 ## Open in Origin
 
-**Open in Origin** (Ctrl+Shift+G) draws the visible plot in Origin 2021 or later on the same computer. Origin starts by itself if it is closed; that can take half a minute. In an open Origin, a new workbook and a new graph are added to your project. If something looks wrong, Help → Details of the last plot in Origin shows what FerroView asked for.
+**Open in Origin** (Ctrl+Shift+G) draws the visible plot in Origin 2021 or later on the same computer. Origin starts by itself if it is closed; that can take half a minute. In an open Origin, a new workbook and a new graph are added to your project. Every graph has the same format: frame of the axes 80 × 60 mm, Fixed Factor 1, axis names 18 pt, numbers 12 pt. If something looks wrong, Help → Details of the last plot in Origin shows what FerroView asked for.
 
 ## Updates
 

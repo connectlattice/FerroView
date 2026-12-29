@@ -183,8 +183,6 @@ Color of the current curve,电流曲线的颜色
 Color of the first pulse in the comparison,对比图中第一个脉冲的颜色
 Color of the second pulse in the comparison,对比图中第二个脉冲的颜色
 Axes…,坐标轴…
-Axes (set)…,坐标轴（已设置）…
-"Range, increment and minor ticks of the x and y axes, and log scale for J",x 轴和 y 轴的范围、刻度间隔和次刻度，以及 J 的对数坐标
 My palettes…,我的配色方案…
 Default,默认
 1. Split Excel files…,1. 拆分 Excel 文件…
@@ -1037,3 +1035,42 @@ The file cannot be opened. Close it in Excel and try again.,无法打开文件�
 This is not a readable Excel file ({0}).,无法读取此 Excel 文件 ({0})。
 This is not a text file split by FerroView.,此文件不是由 FerroView 拆分的文本文件。
 This is a Keithley file with many runs. Use Kinetics → 1. Split Excel files.,此 Keithley 文件包含多次测试。请使用“动力学 → 1. 拆分 Excel 文件”。
+Graph properties,图形属性
+Graph properties…,图形属性…
+"Line, scatter or line + symbol, the symbols and their size, colors and axes",折线图、散点图或点线图，符号及其大小，颜色和坐标轴
+"Graph properties: lines, symbols, colors and axes",图形属性：线条、符号、颜色和坐标轴
+An axis of this plot has a fixed range (orange dot).,此图有一个坐标轴设置了固定范围（橙色圆点）。
+The settings also apply to exported figures and to Open in Origin.,这些设置同样适用于导出的图形和“在 Origin 中打开”。
+Lines and symbols,线条和符号
+Line and symbol…,线条和符号…
+Axes (set),坐标轴（已设置）
+Plot,图形
+This tab shows several kinds of plots. Each kind has its own settings.,此选项卡显示多种图形，每种图形有各自的设置。
+All curves,全部曲线
+"Change all curves together, or only the curve of one file.",同时更改全部曲线，或只更改一个文件的曲线。
+Line,折线图
+Scatter,散点图
+Line + Symbol,点线图
+"Symbols for your data, solid lines for the fits.",数据为符号，拟合为实线。
+Symbol,符号
+Choose a symbol from the table.,从符号表中选择。
+Another symbol for every curve,每条曲线使用不同的符号
+"The first curve gets this symbol, the next curves get the next ones of the table.",第一条曲线使用此符号，后续曲线依次使用表中的后续符号。
+Size,大小
+Edge thickness,边缘厚度
+Thickness of the line around the symbols.,符号边缘线的线宽。
+Symbols at,显示符号
+All points,所有数据点
+1 of {0} points,每 {0} 个数据点显示 1 个
+How many symbols are drawn. Automatic: all points in a scatter plot. On a line only so many that they do not touch.,绘制多少个符号。自动：散点图显示所有数据点；点线图只显示互不接触的符号。
+Line width,线宽
+Automatic: as wide as “Lines: curves” in the Export window.,自动：与“导出”窗口中设置的曲线线宽相同。
+Reset,恢复默认
+Back to the usual look of this plot.,恢复此图的默认外观。
+Normalized curves,归一化曲线
+Palette,配色方案
+Color of,曲线颜色
+"To color one curve yourself, click its color in the file list.",如需单独设置某条曲线，请在文件列表中单击其颜色。
+Forget the colors that were chosen in the file list.,清除在文件列表中选择的颜色。
+Size of the symbols,符号大小
+100 %: the size that was set in Graph properties.,100 %：在“图形属性”中设置的大小。

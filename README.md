@@ -15,7 +15,7 @@ Analyze and plot ferroelectric measurements: PUND, hysteresis, endurance, C–V,
 - **Open** hysteresis, PUND, endurance and C–V files of a Keithley 4200A directly, as Excel or text, also those of the custom fatigue test FM-DHM
 - **One tab for every kind of measurement**, with sub-tabs for the instruments and for comparing them
 - **English and Chinese (中文):** choose in the installer, or change it with one click
-- **Open in Origin:** the visible plot as an editable graph in Origin 2021 or later, with its data in a workbook
+- **Open in Origin:** the visible plot as an editable graph in Origin 2021 or later, always in the same format (80 × 60 mm, Arial 18 and 12 pt), with its data in a workbook
 - **PUND:** switched P–E and J–E, voltage and current trains, P vs U and N vs D
 - **DHM:** P–E and J–E loops, also as frequency, voltage or fatigue series, joined and centred as on the TF3000; C − B gives 2Pr without the leakage that both loops share
 - **FM-Endurance:** remanent polarization, coercive field, imprint, switched and non-switched polarization and more against cycles
@@ -25,7 +25,7 @@ Analyze and plot ferroelectric measurements: PUND, hysteresis, endurance, C–V,
 - **Switching kinetics (Keithley 4200A):** splits the Excel files, reads the write widths from the time column, and plots switched charge, polarization and fraction against the write width
 - **Read off** Pr, 2Pr, Ec, peak currents, permittivity and tan δ in a table you can paste into Origin or Excel
 - **Get warned** when leakage dominates, the small signal is not small, or a loop does not close
-- **Compare** many files with 23 color palettes, among them Nature (NPG), your own colors, and exact axis ranges and increments
+- **Set every graph as you like:** line, scatter or line + symbol with the symbols of Origin, 23 color palettes, among them Nature (NPG), your own colors, and exact axis ranges and increments, all in one window
 - **Export** figures as TIFF, JPG or PNG up to 1000 dpi, PDF, SVG or PowerPoint, and clean data for Origin
 
 | Transient | FM-Endurance | C–V |
@@ -45,7 +45,7 @@ All pictures show made-up data. The program contains no measurement data.
 You need 64-bit Windows 10 or 11. The program is not signed, so Windows may show a warning: choose **More info**, then **Run anyway**. To check your download, compare this result with `SHA256SUMS.txt`:
 
 ```cmd
-certutil -hashfile FerroView_1.12_Setup.exe SHA256
+certutil -hashfile FerroView_1.13_Setup.exe SHA256
 ```
 
 **Updates:** from version 1.12 on, a message appears when a new version is available and the computer is online. In older versions, choose **Help → Check for updates**. The new installer replaces the old version, so only one stays on the PC. FerroView asks GitHub once a day for the newest version number and sends nothing about you or your measurements; you can switch this off in the menu Help. To remove FerroView, use **Settings → Apps** in Windows.

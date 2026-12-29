@@ -14,6 +14,7 @@ import fe_plots as pp
 
 def rich(text):
     r"""Small letters the way Origin writes them: P$_{sw}$ becomes P\-(sw)"""
+    text = re.sub("[₀-₉]", lambda m: f"\\-({ord(m[0]) - ord('₀')})", text)              # Arial has no such numbers
     if "$" in text:
         text = re.sub(r"([_^])(?:\{([^{}]*)\}|(\w))", lambda m: ("\\-(" if m[1] == "_" else "\\+(") + (m[2] or m[3]) + ")", text)
     return text.replace("$", "")
@@ -35,22 +36,35 @@ def _color(c):
     return to_hex([1 - a + a * v for v in (r, g, b)])
 
 
-def _middle(t, ax, seen):
-    """Middle of a text or legend in the numbers of the axes"""
-    b = t.get_window_extent(seen)
-    x, y = ax.transData.inverted().transform(((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2))
+def _middle(t, ax, seen, size=0.0, turn=0.0):
+    """Middle of a text or legend in the numbers of the axes. size, turn: of the letters. Origin takes the middle of the line, with
+    the room above the letters, so its letters stand 0.06 of their size lower than here"""
+    b, up, a = t.get_window_extent(seen), 0.06 * size * ax.figure.dpi / 72, np.radians(turn)
+    x, y = ax.transData.inverted().transform(((b.x0 + b.x1) / 2 - up * np.sin(a), (b.y0 + b.y1) / 2 + up * np.cos(a)))
     return {"x": float(x), "y": float(y)} if np.isfinite((x, y)).all() else {"x": None, "y": None}
 
 
 def _text(t, ax, seen, **more):
     text = rich(t.get_text())
     return {"text": f"\\b({text})" if t.get_fontweight() == "bold" else text, "size": float(t.get_fontsize()), "color": _color(t.get_color()),
-            "rotate": float(t.get_rotation()), **_middle(t, ax, seen), **more}
+            "rotate": float(t.get_rotation()), **_middle(t, ax, seen, t.get_fontsize(), t.get_rotation()), **more}
 
 
 def _head(label):
     """("P", "µC/cm²") of "P (µC/cm²)" """
-    return re.fullmatch(r"(.*?)(?: \(([^()]*)\))?(?: - - -)?", flat(label)).groups(default="")
+    return re.fullmatch(r"(.*?)(?: \(([^()]*)\))?(?: - - -| [○●])?", flat(label)).groups(default="")
+
+
+def _every(line, ax):
+    """1: a symbol at every point, 5: at one of five points. Evenly spaced symbols become the same number of symbols"""
+    n = line.get_markevery()
+    if not isinstance(n, float):
+        return n or 1
+    p = line.get_transform().transform(np.column_stack(line.get_data()).astype(float))
+    p = p[np.isfinite(p).all(axis=1)]
+    a, b = ax.transAxes.transform([[0, 0], [1, 1]])
+    symbols = np.hypot(*np.diff(p, axis=0).T).sum() / np.hypot(*(b - a)) / n
+    return max(1, round(len(p) / max(1, symbols)))
 
 
 def _curves(ax, name, xlabel):
@@ -74,11 +88,11 @@ def _curves(ax, name, xlabel):
             continue
         label = str(line.get_label())
         auto = label.startswith("_")
-        symbol = str(line.get_marker()) if line.get_marker() not in ("None", "", " ", None) else ""
-        style = line.get_linestyle()
+        symbol, inside = getattr(line, "fv_symbol", ("", ""))
+        style, size = line.get_linestyle(), float(line.get_markersize())
         c = {"color": _color(line.get_markeredgecolor() if style in ("None", "", " ") else line.get_color()), "width": float(line.get_linewidth()),
              "line": style not in ("None", "", " "), "style": style if style in ("-", ":", "-.") else "--",
-             "symbol": symbol, "size": float(line.get_markersize()), "open": bool(symbol) and _color(line.get_markerfacecolor()) == "#ffffff",
+             "symbol": symbol, "size": size, "inside": inside, "edge": min(100, round(200 * line.get_markeredgewidth() / size)), "every": _every(line, ax),
              "legend": "" if auto or not shown else rich(label), "order": order.get(label, 0),
              "name": flat(name if re.fullmatch(r"_|_child\d+", label) else label.lstrip("_")), "x": _values(x), "y": _values(y), **head}
         if gid:
@@ -88,17 +102,26 @@ def _curves(ax, name, xlabel):
     edges = sorted({float(f"{v:.9g}") for a, b, *_ in getattr(ax, "fv_bands", ()) for v in (a, b) if lo < v < hi})
     if edges:                                            # shaded parts: thin lines at their ends
         lo, hi = map(float, ax.get_ylim())
-        out.insert(0, {"color": "#8d95a0", "width": 0.75, "line": True, "style": "--", "symbol": "", "size": 0.0, "open": False, "legend": "", "order": 0,
+        out.insert(0, {"color": "#8d95a0", "width": 0.75, "line": True, "style": "--", "symbol": "", "size": 0.0, "inside": "", "edge": 0, "every": 1, "legend": "", "order": 0,
                        "name": "Borders", "x": [w for v in edges for w in (v, v, None)][:-1], "y": [w for _ in edges for w in (lo, hi, None)][:-1], **head})
     return out
 
 
+def _sign(line):
+    """The symbol or line of a legend row as text"""
+    shape, inside = line.fv_symbol
+    if not shape:
+        return "—" if line.get_linestyle() == "-" else "- -"
+    both = {"s": "■□", "^": "▲△", "v": "▼▽", "D": "◆◇", "*": "★☆", "+": "+", "x": "×", "a": "∗", "_": "–", "|": "|"}.get(shape, "●○")
+    return both[0] if inside in ("solid", "top", "right", "bottom", "left") else both[-1]
+
+
 def _legend(leg, ax, seen):
-    """keys: rows without a curve of their own, for example what filled and open points mean"""
+    """keys: rows without a curve of their own, for example what filled and open symbols mean"""
     keys = []
     for i, (h, label) in enumerate(zip(*ax.get_legend_handles_labels())):
         if not len(getattr(h, "get_xdata", lambda: [0])()):
-            keys.append([i, ("○ " if _color(h.get_markerfacecolor()) == "#ffffff" else "● ") + rich(label)])
+            keys.append([i, f"{_sign(h)} {rich(label)}"])
     return {"size": float(leg.get_texts()[0].get_fontsize()), "color": pp.INK, "columns": int(getattr(leg, "_ncols", 1)), "keys": keys, **_middle(leg, ax, seen)}
 
 
@@ -118,6 +141,8 @@ def _axis(ax, which, seen):
     if len(major) > 1 and len(minor):
         near = abs(major[1] - major[0]) * 1e-6
         between = int(max(((minor > a + near) & (minor < b - near)).sum() for a, b in zip(major, major[1:])))
+        if kind == "log":                                # Origin counts them in every decade, also where a number is left out
+            between = min(between, 8)
     ticks = 0
     if len(major) and big.get(side, True) and big.get("length", 1) > 0:
         ticks += {"in": 1, "out": 2, "inout": 3}[big.get("direction", "in")]
@@ -140,6 +165,7 @@ def describe(fig, name, sheet, title, limits=None):
             ax.set_ylim(lim[1])
     canvas.draw()
     seen, full, layers = canvas.get_renderer(), fig.bbox, []
+    w, h = fig.get_size_inches() * 25.4
     for i, ax in enumerate(axes):
         b = ax.get_window_extent(seen)
         first = ax if ax.xaxis.get_visible() else axes[i - 1]                # a second y axis: its x axis is the one before
@@ -150,7 +176,7 @@ def describe(fig, name, sheet, title, limits=None):
                 texts.append(_text(t, ax, seen, scales=True))
         twin = axes[i + 1] if i + 1 < len(axes) and not axes[i + 1].xaxis.get_visible() else None
         leg = ax.get_legend() or twin and twin.get_legend() if first is ax else None      # drawn on the upper axes, but it names the lower ones
-        layers.append({"box": [100 * (b.x0 - full.x0) / full.width, 100 * (full.y1 - b.y1) / full.height, 100 * b.width / full.width, 100 * b.height / full.height],
+        layers.append({"box": [w * (b.x0 - full.x0) / full.width, h * (full.y1 - b.y1) / full.height, w * b.width / full.width, h * b.height / full.height],     # mm
                        "x": _axis(ax, "x", seen), "y": _axis(ax, "y", seen), "curves": _curves(ax, title[min(i, len(title) - 1)], first.get_xlabel()),
                        "texts": texts, "legend": _legend(leg, ax, seen) if leg else None})
     for part in fig.subfigs:                             # the name above a panel
@@ -158,8 +184,7 @@ def describe(fig, name, sheet, title, limits=None):
             if t.get_text().strip() and part.axes:
                 ax = part.axes[0]
                 layers[axes.index(ax)]["texts"].append(_text(t, ax, seen))
-    w, h = fig.get_size_inches()
-    return {"name": name, "sheet": sheet, "width": w * 25.4, "height": h * 25.4, "layers": layers}
+    return {"name": name, "sheet": sheet, "width": float(w), "height": float(h), "layers": layers}
 
 
 def sheets(tables):

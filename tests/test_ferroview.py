@@ -303,6 +303,72 @@ class Colors(unittest.TestCase):
                          ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F", "#8491B4", "#91D1C2", "#DC0000", "#7E6148", "#B09C85"])
 
 
+class Symbols(unittest.TestCase):
+    """Line, scatter, and line + symbol: fe_plots.Mark"""
+    def curves(self, ax):
+        return [x for x in ax.get_lines() if hasattr(x, "fv_symbol") and len(x.get_xdata())]
+
+    def test_table_of_symbols(self):
+        """All symbols of the table can be drawn, and what is inside does not change their size"""
+        import fe_plots as pp
+        self.assertEqual((len(pp.SHAPES), len(pp.FILLS), len(pp.STROKES)), (10, 11, 5))
+
+        def size(shape, fill):
+            m = pp.symbol(shape, fill)
+            parts = [m.get_path().transformed(m.get_transform())]
+            if m.get_alt_path() is not None:                                    # the empty half
+                parts.append(m.get_alt_path().transformed(m.get_alt_transform()))
+            v = np.concatenate([x for p in parts for x in p.to_polygons(closed_only=False)])
+            return np.ptp(v, axis=0)
+        for shape in pp.SHAPES:
+            for fill in pp.FILLS:
+                np.testing.assert_allclose(size(shape, fill), size(shape, "solid"), atol=0.02, err_msg=f"{shape} {fill}")
+                self.assertNotEqual(pp.partner(shape, fill), (shape, fill))
+        for shape in pp.STROKES:
+            self.assertAlmostEqual(max(size(shape, "solid")), 1, delta=0.05, msg=shape)
+            self.assertNotEqual(pp.partner(shape, "solid")[0], shape)
+        self.assertEqual([pp.next_symbol("s", i) for i in (0, 1, 2, 10)], ["s", "o", "^", "s"])
+
+    def test_line_scatter_and_both(self):
+        import fe_plots as pp
+        r = process(load_file(DEMO / "Keithley_DHM.xlsx")[0], 1256.64, 10)
+        for plot in ("line", "scatter", "both"):
+            st = pp.Style(marks={"loop": pp.Mark(plot, "s", "open", size=7, edge=0.5, width=2.5)})
+            for x in self.curves(pp.loop_figure(r, st, "P").axes[0]):
+                self.assertEqual(x.get_linestyle() == "None", plot == "scatter")
+                self.assertEqual(x.fv_symbol, ("", "") if plot == "line" else ("s", "open"))
+                self.assertEqual(x.get_linewidth(), 2.5)
+                if plot != "line":
+                    self.assertEqual((x.get_markersize(), x.get_markeredgewidth(), x.get_markerfacecolor()), (7, 0.5, "white"))
+                    self.assertEqual(x.get_markevery() is None, plot == "scatter")        # every point in a scatter plot, fewer on a line
+        x = self.curves(pp.loop_figure(r, pp.Style(marks={"loop": pp.Mark("both", every=5)}), "P").axes[0])[0]
+        self.assertEqual(x.get_markevery(), 5)
+        self.assertEqual({x.fv_symbol for x in self.curves(pp.loop_figure(r, pp.Style(), "P").axes[0])}, {("", "")})          # the usual look: a line
+
+    def test_partners_stay_apart(self):
+        """Pr+ and Pr−, Psw and Pnsw, P and J of one file have the same color: symbols or dashes tell them apart"""
+        import fe_plots as pp
+        e = process(load_file(DEMO / "Keithley_Endurance.txt")[0], 1256.64, None)
+        r = process(load_file(DEMO / "Keithley_DHM.xlsx")[0], 1256.64, 10)
+        for plot in ("line", "scatter", "both"):
+            for symbol, fill in (("o", "solid"), ("D", "open"), ("+", "solid"), ("h", "top")):
+                m = pp.Mark(plot, symbol, fill, every=1)
+                a, b, *_ = self.curves(pp.endurance_figure([("A", e), ("B", e)], pp.Style(marks={"fm": m}), "Psw").axes[0])
+                self.assertNotEqual((a.fv_symbol, a.get_linestyle()), (b.fv_symbol, b.get_linestyle()))
+                fig = pp.overlay_figure([("A", r), ("B", r)], pp.Style(marks={"loop": m}), "both")
+                a, b = (self.curves(ax)[0] for ax in fig.axes)
+                self.assertNotEqual((a.fv_symbol, a.get_linestyle()), (b.fv_symbol, b.get_linestyle()))
+
+    def test_fits_stay_lines(self):
+        """Measured data are always symbols and fits always solid lines"""
+        import fe_fit as ff
+        import fe_plots as pp
+        c = ff.prepare(ff.load(DEMO / "Processed_kinetics.xlsx")[0])
+        for plot in ("line", "scatter", "both"):
+            data, fit = self.curves(pp.fit_figure([("A", c)], pp.Style(marks={"fit": pp.Mark(plot, "^")}), "fit", "NLS").axes[0])
+            self.assertEqual((data.get_linestyle(), data.fv_symbol[0], fit.get_linestyle(), fit.fv_symbol[0]), ("None", "^", "-", ""))
+
+
 class KineticsData(unittest.TestCase):
     def pulse(self, d, k, width, q, prepole=False, clip=None, volts=-4.0, tail=0.0):
         """A text file whose Read 1 has q coulomb more than Read 2. Square reads with a pre-pole, else triangles."""
@@ -583,8 +649,98 @@ class Origin(unittest.TestCase):
         self.assertEqual([t.Text for t in train.Layers[0].GraphObjects if t.Text.startswith("\\b")], [f"\\b({x})" for x in "PUND"])
         self.assertEqual(train.Layers[2].GraphObjects("Legend").Text, "\\l(1) P\n\\l(2) U")
         filled, empty = fm.Layers[0].DataPlots
-        self.assertEqual([p.props["symbol.interior"] for p in (filled, empty)], [1, 2])
+        self.assertEqual([(p.kind, p.props["kf"], p.props["skip"]) for p in (filled, empty)], [(202, 0, 1), (202, 1, 1)])      # skip 1: no gap at the symbols
         self.assertEqual(fm.Layers[0].props["x.type"], 2)
+
+    def test_small_ticks_of_a_log_axis(self):
+        """100 ns to 10 ms: numbers at every second decade, a tick at every decade, 2 to 9 between them"""
+        from types import SimpleNamespace as New
+        import fe_origin as fo
+        import fe_plots as pp
+        width = 10.0 ** np.arange(-7, -1)
+        r = New(width=width, series={"dQ": np.arange(1.0, 7)}, pulses=[New(bad=False)] * 6)
+        fig = pp.kinetics_figure([("A", r)], pp.Style(frame=True), "dQ")
+        ax, = fig.axes
+        fig.canvas.draw()
+        big, small = ax.xaxis.get_majorticklocs(), ax.xaxis.get_minorticklocs()
+        big, small = big[(big > 5e-8) & (big < 2e-2)], small[(small > 5e-8) & (small < 2e-2)]
+        np.testing.assert_allclose(big, [1e-6, 1e-4, 1e-2])
+        self.assertTrue(all(np.isclose(small, v).any() for v in (1e-7, 2e-6, 9e-6, 1e-5, 2e-5, 1e-3)))
+        self.assertFalse(any(np.isclose(small, v).any() for v in big))
+        self.assertEqual({t.get_text() for t in ax.xaxis.get_ticklabels(minor=True)}, {""})
+        out, pages = self.send(fo.describe(fig, "K", "K", ["K"]))
+        self.assertEqual((out["ok"], out["failed"]), (True, []), out["error"] + out["log"])
+        p = pages[-1].Layers[0].props
+        self.assertEqual([p[k] for k in ("x.type", "x.inc", "x.minorTicks", "x.ticks")], [2, 2, 8, 5])
+        ax.set_xlim(2e-6, 8e-6)                                                 # less than a decade: the small ticks have the numbers
+        fig.canvas.draw()
+        self.assertIn("4", "".join(t.get_text() for t in ax.xaxis.get_ticklabels(minor=True)))
+
+    def test_the_format_is_always_the_same(self):
+        """Frame of the axes 80 x 60 mm on a page of 4.092 x 3.252 inch (wider for long numbers), Fixed Factor 1, names 18 pt, numbers 12 pt"""
+        import fe_origin as fo
+        import fe_plots as pp
+        items = self.items()
+        st = pp.Style(frame=True)
+        short = pp.Style(frame=True, axes={"P": pp.Axis(0, 9, 3)})              # numbers of one digit
+        pund = load_file(DEMO / "Keithley_PUND.xlsx")[0]
+        for fig, inch in ((pp.loop_figure(items[0][1], short, "P"), 4.092), (pp.overlay_figure(items, st, "P"), None), (pp.overlay_figure(items, st, "both"), None),
+                          (pp.transient_figure(pund, st), None)):
+            out, pages = self.send(fo.describe(fig, "A", "A", ["A"]))
+            self.assertEqual((out["ok"], out["failed"]), (True, []), out["error"] + out["log"])
+            page, layers = pages[-1], pages[-1].Layers
+            wide = page.props["width"] / 600 * 25.4
+            self.assertAlmostEqual(page.props["height"] / 600, 3.252, delta=0.001)
+            if inch:
+                self.assertAlmostEqual(wide / 25.4, inch, delta=0.01)
+                self.assertAlmostEqual(layers[0].props["left"], 19.219, places=3)
+            for layer in layers:
+                got = [round(layer.props[k], 3) for k in ("unit", "top", "width", "height", "fixed", "factor")]
+                self.assertEqual(got, [4, 3.725, 80, 60, 1, 1])                # unit 4: mm
+                self.assertEqual(layer.props["y2.label.pt" if layer.right else "y.label.pt"], 12)
+                self.assertAlmostEqual(layer.props["tickL"], 4.2)               # points
+                for t in layer.GraphObjects:
+                    if t.name in ("XB", "YL", "YR"):
+                        self.assertEqual(t.props["fsize"], 18)
+                    if t.name in ("YL", "YR"):                                 # the name beside the numbers stands on the page
+                        lo, hi = layer.props["x.from"], layer.props["x.to"]
+                        at = layer.props["left"] + (t.props["x"] - lo) / (hi - lo) * 80
+                        self.assertTrue(3 < at < wide - 3, (t.name, at, wide))
+
+    def test_origin_is_opened_like_a_double_click(self):
+        """Started for another program, Origin before 2024b draws a line over every text"""
+        import subprocess
+        from unittest import mock
+        import fe_send
+        exe, windows = Path("Origin64.exe"), iter([0, 0, 7, 7, 7])
+        for version, count, starts in (((10, 1, 5, 132), 0, False), ((10, 1, 0, 178), 1, False), ((10, 1, 0, 178), 0, True)):
+            notes = []
+            with mock.patch.multiple(fe_send, program=lambda: exe, file_version=lambda p: version, running=lambda p: count, main_window=lambda p: next(windows)), \
+                    mock.patch.object(subprocess, "Popen") as popen, mock.patch("time.sleep"):
+                fe_send.start(notes.append)
+            self.assertEqual(popen.called, starts, version)
+        popen.assert_called_once_with(["explorer.exe", "Origin64.exe"])
+        self.assertEqual(notes, ["starting Origin 10.1.0.178", "Origin is ready"])
+        with mock.patch.object(fe_send, "program", side_effect=FileNotFoundError("no entry")):                         # then it goes on as before
+            fe_send.start(notes.append)
+        self.assertIn("no entry", notes[-1])
+
+    def test_symbols(self):
+        import fe_origin as fo
+        import fe_plots as pp
+        r = self.items()[0][1]
+
+        def curve(**mark):
+            out, pages = self.send(fo.describe(pp.loop_figure(r, pp.Style(frame=True, marks={"loop": pp.Mark(**mark)}), "P"), "A", "A", ["A"]))
+            self.assertEqual((out["ok"], out["failed"]), (True, []), out["error"] + out["log"])
+            p, = pages[-1].Layers[0].DataPlots
+            return p
+        p = curve(plot="scatter", symbol="*", fill="left", size=8, edge=1, every=4)
+        self.assertEqual((p.kind, p.props["symbol.kind"], p.props["kf"], p.props["symbol.size"], p.props["kh"], p.props["skip"]), (201, 18, 11, 8, 25, 4))
+        p = curve(plot="both", symbol="s", fill="open")
+        self.assertEqual((p.kind, p.props["symbol.kind"], p.props["kf"]), (202, 1, 1))
+        self.assertGreater(p.props["skip"], 2)                                 # evenly spaced: about as many as in FerroView
+        self.assertEqual(curve(plot="line").kind, 200)
 
     def test_old_or_missing_origin_gives_a_clear_reason(self):
         import fe_send
@@ -1201,6 +1357,95 @@ class Window(unittest.TestCase):
         np.testing.assert_allclose(saved.result.y, curve.result.y, rtol=1e-6)
         marks = {(x.get_marker(), x.get_linestyle()) for x in w.visible_plot().fig.axes[0].get_lines() if len(x.get_xdata()) > 2}
         self.assertEqual(marks, {("o", "None"), ("None", "-")})              # data: symbols, fit: solid line
+
+    def test_graph_properties(self):
+        w = self.window("DHM.dat", "Keithley_DHM.xlsx", "PUND_A.dat", "FM.dat", "CV.dat", "IV_4200A.xlsx", "Processed_kinetics.xlsx",
+                        *(f"kinetics/{p.name}" for p in sorted((DEMO / "kinetics").glob("*.txt"))))
+
+        def curves():
+            return [x for ax in w.visible_plot().fig.axes for x in ax.get_lines() if hasattr(x, "fv_symbol") and len(x.get_xdata())]
+        w.open_graph()
+        g = w.graph
+        for main, _, subs in self.a.TABS:                                       # the icon stands behind the five others in every tab
+            for sub, _ in subs or [("", "")]:
+                w.tabs.go(main, sub)
+                bar = w.visible_plot().bar
+                icons = [a for a in bar.actions() if not a.icon().isNull()]
+                self.assertEqual((len(icons), icons[-1]), (6, bar.graph))
+                self.assertEqual(bar.graph.isEnabled(), bool(w.visible_plot().fig.axes), (main, sub))
+                self.assertEqual(g.pages.widget(0).isEnabled(), bool(curves()), (main, sub))
+        for place, kind, plot in ((("DHM", "cmp"), "loop", "line"), (("FM", "tf"), "fm", "both"), (("CV", "tf"), "cv", "both"), (("IV", "k4200"), "iv", "line"),
+                                  (("PUND", "time"), "time", "line")):
+            w.tabs.go(*place)
+            self.assertEqual((g.kind.currentData(), next(k for k, b in g.type_buttons.items() if b.isChecked())), (kind, plot))         # the usual look
+        w.tabs.go("DHM", "cmp")
+        shown = lambda: [n for n, x in (("width", g.width_), ("symbol", g.symbol_row), ("size", g.size_), ("edge", g.edge), ("every", g.every)) if g.form.isRowVisible(x)]
+        self.assertEqual((shown(), g.width_.text()), (["width"], "Automatic (1.5 pt)"))                                                 # a line has no symbols
+        g.width_.stepBy(1)                                                      # from 1.5 pt on, not from 0
+        self.assertEqual((g.width_.text(), {x.get_linewidth() for x in curves()}), ("1.75 pt", {1.75}))
+        g.width_.stepBy(-20)
+        self.assertEqual({x.get_linewidth() for x in curves()}, {0.25})         # never without a line
+        g.reset()
+        self.assertEqual(g.width_.text(), "Automatic (1.5 pt)")
+        g.type_buttons["scatter"].click()
+        self.assertEqual(shown(), ["symbol", "size", "edge", "every"])
+        g.edge.stepBy(1)
+        self.assertEqual({round(x.get_markeredgewidth(), 2) for x in curves()}, {1.19})                                                 # 0.94 + 0.25
+        g.reset()
+        g.put(plot="both", symbol="s", fill="top", size=6)
+        self.assertEqual(shown(), ["width", "symbol", "size", "edge", "every"])
+        self.assertEqual({(x.fv_symbol, x.get_markersize(), x.get_linestyle()) for x in curves()}, {(("s", "top"), 6, "-")})
+        g.each.click()
+        self.assertEqual([x.fv_symbol[0] for x in curves()], ["s", "o", "^"] * 2)                                                      # three files, P-E and J-E
+        g.curve.setCurrentIndex(2)                                              # one file alone
+        g.put(symbol="*", size=9)
+        self.assertEqual([x.fv_symbol[0] for x in curves()], ["s", "*", "^"] * 2)
+        self.assertEqual([e.mark for e in w.ticked()], [{}, {"symbol": "*", "size": 9}, {}])
+        job = w.origin_job()
+        self.assertEqual([(c["symbol"], c["inside"], c["size"]) for c in job["pages"][0]["layers"][0]["curves"]], [("s", "top", 6), ("*", "top", 9), ("^", "top", 6)])
+        w.tabs.go("DHM", "tf")
+        w.files.selectRow(w.entries.index(w.here()[0]))
+        self.assertEqual({x.fv_symbol for x in curves()}, {("s", "top")})
+        self.assertTrue(g.form.isRowVisible(g.type_row) and not g.form.isRowVisible(g.curve))
+        w.tabs.go("PUND", "tf")
+        self.assertEqual({x.fv_symbol for x in curves()}, {("s", "top")})                                                               # loops look the same everywhere
+        w.tabs.go("CV", "tf")
+        self.assertEqual({x.fv_symbol for x in curves()}, {("o", "solid")})                                                             # other plots do not change
+        other = self.a.Main(self.settings)                                      # the next start
+        self.addCleanup(other.close)
+        self.assertEqual(other.marks, w.marks)
+        w.tabs.go("DHM", "cmp")
+        g.curve.setCurrentIndex(0)
+        g.reset()
+        self.assertEqual(({x.fv_symbol for x in curves()}, w.marks, [e.mark for e in w.ticked()]), ({("", "")}, {}, [{}, {}, {}]))
+        for text in ("", "{", "[1]", '{"loop": {"size": -1}, "fm": {"plot": "x"}, "cv": {"new": 1}, "abc": {}, "iv": {"symbol": "s"}}'):          # damaged settings
+            self.assertEqual(self.a.read_marks(text), {"iv": self.a.pp.Mark(symbol="s")} if "iv" in text else {})
+        w.tabs.go("KIN", "fit")
+        self.assertFalse(g.form.isRowVisible(g.type_row))                       # data are symbols, fits are lines
+
+    def test_colors_and_axes_are_in_the_same_window(self):
+        w = self.window("DHM.dat", "Keithley_DHM.xlsx", "CV.dat")
+        w.tabs.go("DHM", "cmp")
+        self.assertTrue(w.controls2.isHidden())                                 # no second row above the plot
+        w.open_axes()
+        g = w.graph
+        self.assertIs(g.pages.currentWidget(), g.axes)
+        for x in (w.pal, w.spread, w.reverse, w.c_p, w.c_j):
+            self.assertIs(x.window(), g)
+        self.assertTrue(g.colors.isRowVisible(w.pal) and not g.colors.isRowVisible(g.single))
+        low = g.axes.rows["E"][0]
+        low.setText("-3")
+        low.editingFinished.emit()
+        self.assertEqual([ax.get_xlim()[0] for ax in w.visible_plot().fig.axes], [-3, -3])
+        self.assertEqual(g.pages.tabText(2), "Axes (set)")
+        self.assertIn("orange dot", w.visible_plot().bar.graph.toolTip())
+        w.tabs.go("CV", "tf")                                                   # another axis
+        self.assertEqual(g.pages.tabText(2), "Axes")
+        self.assertNotIn("orange dot", w.visible_plot().bar.graph.toolTip())
+        w.tabs.go("DHM", "tf")
+        self.assertTrue(g.colors.isRowVisible(g.single) and not g.colors.isRowVisible(w.pal))
+        w.reset_axes()
+        self.assertEqual(g.pages.tabText(2), "Axes")
 
     def test_languages(self):
         """Every note and list in Chinese, and the change of the language keeps files, choices and the tab"""

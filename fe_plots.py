@@ -3,15 +3,19 @@
 """Drawing functions shared by the screen and by the exported figures."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field as _field
+from dataclasses import dataclass, field as _field, replace
+from functools import lru_cache
 
 import matplotlib
 import numpy as np
 from matplotlib import font_manager
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
+from matplotlib.markers import MarkerStyle
+from matplotlib.path import Path
 from matplotlib.textpath import TextPath
-from matplotlib.ticker import AutoMinorLocator, LogLocator, MaxNLocator, MultipleLocator
+from matplotlib.ticker import AutoMinorLocator, LogFormatterSciNotation, LogLocator, MaxNLocator, MultipleLocator
+from matplotlib.transforms import Affine2D
 
 from fe_colors import PALETTES, curve_colors
 import fe_fit as ff
@@ -21,6 +25,7 @@ import fe_split as ks
 from fe_core import CV_QUANTITIES, ENDURANCE, curve_name, pulse_train, pulse_vs_time
 
 BLUE, RED, INK = "#1F5FA8", "#C4401F", "#1E2329"
+DASHES = (0, (4, 1.5))
 PULSE, GAP = "#EEF0F3", "#E3D8EA"      # shading in the pulse trains
 
 _installed = {f.name for f in font_manager.fontManager.ttflist}
@@ -47,6 +52,36 @@ class Axis:
     alt: bool = False          # the other scale: log for J, linear for cycles
 
 
+# The symbols of Origin, with their numbers there (LabTalk: set -k). STROKES have no inside
+SHAPES = {"s": 1, "o": 2, "^": 3, "v": 4, "D": 5, "<": 15, ">": 16, "h": 17, "*": 18, "p": 19}
+STROKES = {"+": 6, "x": 7, "a": 8, "_": 9, "|": 10}
+# what is inside a symbol (set -kf): filled, empty, a dot, +, ×, − or |, or one half filled
+FILLS = {"solid": 0, "open": 1, "dot": 2, "+": 4, "x": 5, "-": 6, "|": 7, "top": 8, "right": 9, "bottom": 10, "left": 11}
+
+
+@dataclass
+class Mark:
+    """How the curves of one kind of plot are drawn: the tab Lines and symbols of the window Graph properties"""
+    plot: str = "line"         # "line", "scatter" or "both"
+    symbol: str = "o"          # one of SHAPES or STROKES
+    fill: str = "solid"        # one of FILLS
+    each: bool = False         # the next symbol for every curve
+    size: float = 4            # of the symbols, points
+    edge: float = 0            # of the symbols, points. 0 = automatic
+    every: int = 0             # 1 = a symbol at every point, 5 = at one of five points, 0 = automatic
+    width: float = 0           # of the line, points. 0 = as in the Export window
+
+    @property
+    def rim(self):
+        """Thickness of the edge in points. The automatic one grows with the symbol"""
+        return self.edge or min(1.5, 0.3 + 0.16 * self.size)
+
+
+# kind of plot: its usual look
+MARKS = {"loop": Mark(), "time": Mark(size=3), "fm": Mark("both", size=5, every=1), "cv": Mark("both", size=3, every=1), "iv": Mark(),
+         "kin": Mark("both", size=5, every=1), "fit": Mark("scatter", every=1), "fwhm": Mark("both", size=5, each=True, every=1)}
+
+
 @dataclass
 class Style:
     """Defaults for exported figures."""
@@ -65,6 +100,13 @@ class Style:
     tan_log: bool = False     # tan δ on a log scale
     cv_x: str = "V"           # C-V plots against "V" or "E"
     axes: dict = _field(default_factory=dict)      # axis name: Axis
+    marks: dict = _field(default_factory=dict)     # kind of plot: Mark, only those the user has changed
+    small: float = 1          # symbols of the small plots on the screen, compared with their size in points
+    frame: bool = False       # width_mm and height_mm are those of the frame of the axes, not of the whole figure
+
+    def mark(self, kind, own=None):
+        """own: the settings of one file, {field of Mark: value}"""
+        return replace(self.marks.get(kind) or MARKS[kind], **(own or {}))
 
     @property
     def size_in(self):
@@ -72,8 +114,8 @@ class Style:
 
 
 SCREEN = Style(label_pt=12, tick_pt=10, frame_lw=1.2, line_lw=1.6)
-SCREEN_MID = Style(label_pt=11, tick_pt=9.5, frame_lw=1.1, line_lw=1.4)
-SCREEN_SMALL = Style(label_pt=9, tick_pt=8, frame_lw=1.0, line_lw=1.2)
+SCREEN_MID = Style(label_pt=11, tick_pt=9.5, frame_lw=1.1, line_lw=1.4, small=0.9)
+SCREEN_SMALL = Style(label_pt=9, tick_pt=8, frame_lw=1.0, line_lw=1.2, small=0.75)
 
 
 def _dress(ax, st: Style, xlabel, ylabel, ycolor=INK, nx=5, ny=5):
@@ -84,8 +126,10 @@ def _dress(ax, st: Style, xlabel, ylabel, ycolor=INK, nx=5, ny=5):
                    direction="in", color=INK)
     ax.tick_params(axis="y", labelcolor=ycolor)
     ax.set_axisbelow(False)          # ticks stay visible on shaded areas
-    ax.set_xlabel(xlabel, fontsize=st.label_pt, color=INK, labelpad=2)
-    ax.set_ylabel(ylabel, fontsize=st.label_pt, color=ycolor, labelpad=2)
+    if st.frame:
+        ax.tick_params(which="both", pad=NUMBERS)
+    ax.set_xlabel(xlabel, fontsize=st.label_pt, color=INK, labelpad=3 if st.frame else 2)
+    ax.set_ylabel(ylabel, fontsize=st.label_pt, color=ycolor, labelpad=3 if st.frame else 2)
     ax.xaxis.set_major_locator(MaxNLocator(nx, steps=[1, 2, 2.5, 5, 10]))
     ax.yaxis.set_major_locator(MaxNLocator(ny, steps=[1, 2, 2.5, 5, 10]))
 
@@ -131,11 +175,37 @@ def _is_log(st, name):
     return bool(st.axes.get(name) and st.axes[name].alt)
 
 
+class _SmallTicks(LogLocator):
+    """The small ticks of a log axis: 2 to 9, and the decades where the number is left out"""
+    def __init__(self):
+        super().__init__(subs="auto")
+
+    def tick_values(self, vmin, vmax):
+        ticks = super().tick_values(vmin, vmax)
+        lo, hi = sorted((vmin, vmax))
+        if len(ticks) and lo > 0 and hi > 1000 * lo:
+            ticks = np.sort(np.append(ticks, 10.0 ** np.arange(np.ceil(np.log10(lo)), np.floor(np.log10(hi)) + 1)))
+        return ticks
+
+
+class _SmallNumbers(LogFormatterSciNotation):
+    """Small ticks have numbers only when the axis shows less than about one decade"""
+    def __call__(self, x, pos=None):
+        return "" if x > 0 and abs(np.log10(x) - round(np.log10(x))) < 1e-9 else super().__call__(x, pos)
+
+
+def _log(ax, which):
+    (ax.set_xscale if which == "x" else ax.set_yscale)("log")
+    axis = ax.xaxis if which == "x" else ax.yaxis
+    axis.set_minor_locator(_SmallTicks())
+    axis.set_minor_formatter(_SmallNumbers())
+
+
 def _log_range(ax, st, *arrays):
     """Switch to a log axis with a range that is not ruled by noise near zero."""
     y = np.abs(np.concatenate([a for a in arrays if a.size]))
     y = y[y > 0]
-    ax.set_yscale("log")
+    _log(ax, "y")
     if y.size:
         top = y.max()
         ax.set_ylim(max(np.percentile(y, 2) / 2, top * 1e-6), top * 2)
@@ -145,9 +215,77 @@ def _log_range(ax, st, *arrays):
     ax.tick_params(axis="y", which="minor", width=st.frame_lw * 0.5, length=max(2, st.tick_pt * 0.2))
 
 
-def draw_loop(ax, r, st: Style, show="both", markers=False):
-    """P-E and/or J-E of one measurement. Both zeros sit at the same height."""
-    mk = dict(marker="o", markersize=st.line_lw * 2, markevery=max(1, r.E_pos.size // 40)) if markers else {}
+@lru_cache(maxsize=None)
+def symbol(shape, fill="solid"):
+    """The marker of matplotlib for a symbol of Origin"""
+    if shape in STROKES:
+        return MarkerStyle((8, 2, 0) if shape == "a" else shape)
+    if FILLS[fill] < 2:
+        return MarkerStyle(shape)
+    if FILLS[fill] > 7:
+        return MarkerStyle(shape, fill)
+    edge = MarkerStyle(shape)
+    edge = edge.get_path().transformed(edge.get_transform())
+    corners = edge.to_polygons()[0]
+    a, b = corners, np.roll(corners, -1, axis=0)
+    middle = corners[:-1].mean(axis=0) if np.allclose(corners[0], corners[-1]) else corners.mean(axis=0)
+
+    def rim(angle):
+        """Where a line from the middle in this direction leaves the symbol"""
+        d, e = np.array([np.cos(angle), np.sin(angle)]), b - a
+        with np.errstate(all="ignore"):
+            det = d[0] * -e[:, 1] + d[1] * e[:, 0]
+            v = a - middle
+            t, u = (-v[:, 0] * e[:, 1] + v[:, 1] * e[:, 0]) / det, (d[0] * v[:, 1] - d[1] * v[:, 0]) / det
+        return middle + d * max(t[(u >= -1e-9) & (u <= 1 + 1e-9) & (t > 0) & np.isfinite(t)])
+    if fill == "dot":
+        inside = [Path.unit_circle().transformed(Affine2D().scale(0.02).translate(*middle))]
+    else:
+        inside = [Path([rim(np.radians(k + 180)), rim(np.radians(k))]) for k in {"+": (0, 90), "x": (45, 135), "-": (0,), "|": (90,)}[fill]]
+    path = Path.make_compound_path(edge, *inside)
+    return MarkerStyle(path, transform=Affine2D().scale(2 * np.abs(path.vertices).max()))        # matplotlib makes it 1 wide: back to its size
+
+
+def next_symbol(shape, i):
+    """The symbol of curve i, when every curve has its own and the first one has this shape"""
+    row = list(SHAPES if shape in SHAPES else STROKES)
+    return row[(row.index(shape) + i) % len(row)]
+
+
+def partner(shape, fill):
+    """The symbol beside this one in the same color, for example of Pr− beside Pr+: open beside filled"""
+    if shape in STROKES:
+        return {"+": "x", "_": "|", "|": "_"}.get(shape, "+"), fill
+    return shape, "solid" if fill == "open" else "open"
+
+
+def _curve(ax, x, y, st, kind, look, i=0, pair=False, lw=1.0, only="", **more):
+    """One curve as a line, as symbols, or both, as set in the window Graph properties.
+
+    look: (color, line style) and perhaps the settings of this file alone. i: number of the curve. pair: the partner of a curve
+    in the same color. lw: width of the line compared with other plots. only: "line" or "scatter", where the plot does not leave the choice."""
+    color, ls, own = (*look, {})[:3]
+    m = st.mark(kind, own)
+    how = only or m.plot
+    style = {"color": color, "ls": ls if how != "scatter" else "", "lw": m.width * st.small or st.line_lw * lw}
+    shape = fill = ""
+    if how != "line":
+        shape, fill = next_symbol(m.symbol, i) if m.each and "symbol" not in own else m.symbol, m.fill
+        if pair:
+            shape, fill = partner(shape, fill)
+        # automatic: every point, but on a line only so many that they do not touch, evenly spaced along the curve. As a part of the plot's diagonal
+        n = m.every if m.every > 1 else None if m.every or how == "scatter" else 0.035 + 0.006 * m.size
+        inside = color if fill == "solid" or FILLS[fill] > 7 else "white"
+        style |= {"marker": symbol(shape, fill), "ms": m.size * st.small, "mew": m.rim * st.small,
+                  "mec": color, "mfc": inside, "markerfacecoloralt": "white", "markevery": n}
+    line, = ax.plot(x, y, **style, **more)
+    line.fv_symbol = shape, fill                          # for Origin
+    ax.fv_kinds = {**getattr(ax, "fv_kinds", {}), kind: True}
+    return line
+
+
+def draw_loop(ax, r, st: Style, show="both", own=None):
+    """P-E and/or J-E of one measurement. Both zeros sit at the same height. own: see Style.mark"""
     compact = st.width_mm < 120 and st.label_pt > 14
     n = 3 if compact else 5
 
@@ -155,8 +293,8 @@ def draw_loop(ax, r, st: Style, show="both", markers=False):
     lab_j = "|J| (A/cm²)" if log else LAB_J
 
     def plot(a, y1, y2, color):
-        a.plot(r.E_pos, y1, color=color, lw=st.line_lw, gid="loop", **mk)
-        a.plot(r.E_neg, y2, color=color, lw=st.line_lw, gid="loop", **mk)
+        for x, y in ((r.E_pos, y1), (r.E_neg, y2)):
+            _curve(a, x, y, st, "loop", (color, "-", own or {}), gid="loop")
         _symmetric(a, y1, y2)
 
     def current(a, xlabel, color):
@@ -200,22 +338,23 @@ def draw_overlay(ax, items, st: Style, quantity="P", looks=None):
     ys, xs = [], []
     for i, (label, r) in enumerate(items):
         y1, y2 = (r.P_pos, r.P_neg) if main == "P" else (f(r.J_pos), f(r.J_neg))
-        c, ls = looks[i]
-        ax.plot(r.E_pos, y1, color=c, ls=ls, lw=st.line_lw, label=label, gid=f"loop{i}")
-        ax.plot(r.E_neg, y2, color=c, ls=ls, lw=st.line_lw, gid=f"loop{i}")
+        for x, y, name in ((r.E_pos, y1, {"label": label}), (r.E_neg, y2, {})):
+            _curve(ax, x, y, st, "loop", looks[i], i, gid=f"loop{i}", **name)
         ys += [y1, y2]
         xs += [r.E_pos, r.E_neg]
     _symmetric(ax, *ys)
     _dress(ax, st, LAB_E, lab_j if main == "J" else LAB_P, nx=n, ny=n)
     limits(ax, main, ys)
-    if quantity == "both":          # P solid on the left, J dashed on the right, one color per file
+    if quantity == "both":          # P solid on the left, J dashed on the right, one color per file. Symbols: filled and open
         ax2 = ax.twinx()
         for i, (label, r) in enumerate(items):
             for x, y in ((r.E_pos, r.J_pos), (r.E_neg, r.J_neg)):
-                ax2.plot(x, f(y), color=looks[i][0], ls=(0, (4, 1.5)), lw=st.line_lw * 0.75, label=f"_{label}", gid=f"loop{i}")
+                _curve(ax2, x, f(y), st, "loop", (looks[i][0], DASHES, *looks[i][2:]), i, True, 0.75, label=f"_{label}", gid=f"loop{i}")
         js = [r.J for _, r in items]
         _symmetric(ax2, *js)
-        _dress(ax2, st, "", lab_j + (" - - -" if st.label_pt <= 14 else ""), nx=n, ny=n)
+        m = st.mark("loop")
+        how = " - - -" if m.plot != "scatter" else "" if m.symbol in STROKES else " ●" if m.fill == "open" else " ○"
+        _dress(ax2, st, "", lab_j + (how if st.label_pt <= 14 else ""), nx=n, ny=n)
         limits(ax2, "J", js)
         ax2.yaxis.set_label_position("right")
     _symmetric(ax, *xs, axis="x", pad=1.05)
@@ -276,7 +415,8 @@ def legend_inside(axes, w_pt, h_pt, st: Style):
     handles, labels = axes[0].get_legend_handles_labels()
     n = len(labels)
     unit = max(_text_width(t, 10) for t in labels) / 10       # width of the longest name at 1 pt
-    mx, my = 5 / w_pt, 5 / h_pt
+    big = max((v.get_markersize() for ax in axes for v in ax.get_lines() if v.get_marker() not in ("None", "", " ", None)), default=0)
+    mx, my = (4 + max(1, big / 2)) / w_pt, (4 + max(1, big / 2)) / h_pt
 
     def size(fs, cols):
         return ((cols * (unit + 2.1) + (cols - 1) * 0.8 + 0.4) * fs / w_pt,
@@ -316,37 +456,36 @@ def legend_inside(axes, w_pt, h_pt, st: Style):
         spot = mx, 1 - h - my
     leg = axes[-1].legend(handles, labels, loc="lower left", bbox_to_anchor=spot, fontsize=fs, ncols=cols,
                           borderaxespad=0, borderpad=0.2, labelspacing=0.22, handlelength=1.5, handletextpad=0.5,
-                          columnspacing=0.8, framealpha=0.75, facecolor="white", edgecolor="none", fancybox=False)
+                          columnspacing=0.8, markerscale=min(1, 0.9 * fs / max(big, 1)), framealpha=0.75, facecolor="white", edgecolor="none", fancybox=False)
     leg.set_in_layout(False)
     return leg
 
 
 def draw_endurance(ax, items, st: Style, quantity="Pr", looks=None):
     """One quantity against cycles. items: [(legend text, Endurance), ...]
-    Filled points: first curve (Pr+ ...); open points: second curve (Pr− ...)."""
+    Filled symbols: first curve (Pr+ ...); open symbols: second curve (Pr− ...). Lines alone: solid and dashed, where the sign does not tell"""
     _, _, lab, unit, curves, by_sign = next(q for q in ENDURANCE if q[0] == quantity)
     looks = looks or curve_colors(PALETTES["Default"], len(items))
-    size = st.line_lw * 2.6 + 1
     linear = bool(st.axes.get("fm_N") and st.axes["fm_N"].alt)
     seen = []
-    for (label, r), (color, ls) in zip(items, looks):
+    for i, ((label, r), look) in enumerate(zip(items, looks)):
         for k, name in enumerate(curves):
             if name not in r.series:
                 continue
             cycles = r.cycles if linear else r.shown_cycles                   # 0 cycles stands at 0.1 on the log axis
             ok = np.isfinite(r.series[name]) & ((cycles > 0) | linear)
             text = curve_name(name) if len(items) == 1 and len(curves) > 1 else label
-            ax.plot(cycles[ok], r.series[name][ok], color=color, ls=ls, lw=st.line_lw, marker="o", ms=size,
-                    mew=st.line_lw * 0.8, mfc=color if k == 0 else "white",
-                    label=text if k == 0 or len(items) == 1 else f"_{label}, {curve_name(name)}")
+            alone = k and not by_sign and st.mark("fm", (*look, {})[2]).plot == "line"
+            _curve(ax, cycles[ok], r.series[name][ok], st, "fm", (look[0], DASHES, *look[2:]) if alone else look, i, k > 0,
+                   label=text if k == 0 or len(items) == 1 else f"_{label}, {curve_name(name)}")
             seen.append(cycles[ok])
     if len(items) > 1 and not by_sign:
+        lines = st.mark("fm").plot == "line"
         for k, name in enumerate(curves):
-            ax.plot([], [], color=INK, ls="", marker="o", ms=size, mfc=INK if k == 0 else "white",
-                    label=name)
+            _curve(ax, [], [], st, "fm", (INK, DASHES if k else "-"), pair=k > 0, only="line" if lines else "scatter", label=name)
     ax.margins(y=0.1)
     if not linear:
-        ax.set_xscale("log")
+        _log(ax, "x")
     n = 4 if st.label_pt > 14 else 6
     _dress(ax, st, "Cycles", lab + (f" ({unit})" if unit else ""), nx=n if linear else 5, ny=n)
     if not linear:
@@ -368,19 +507,17 @@ def draw_cv(ax, items, st: Style, quantity="C", looks=None):
     def one(a, q, dashed, color):
         _, _, lab, unit = next(x for x in CV_QUANTITIES if x[0] == q)
         log = q == "tan" and st.tan_log
-        for (label, r), (c, ls) in zip(items, looks):
+        for i, ((label, r), look) in enumerate(zip(items, looks)):
             if q not in r.series:
                 continue
             y = r.series[q]
             y = np.where(y > 0, y, np.nan) if log else y
-            a.plot(r.V if st.cv_x == "V" else r.E, y, color=color or c, ls=(0, (4, 1.5)) if dashed else ls,
-                   lw=st.line_lw, marker="o", ms=st.line_lw * 1.6 + 0.6, mfc="white" if dashed else None,
-                   mew=st.line_lw * 0.6, label=label)
+            _curve(a, r.V if st.cv_x == "V" else r.E, y, st, "cv", (color or look[0], DASHES if dashed else look[1], *look[2:]), i, dashed, label=label)
         a.margins(x=0.03, y=0.08)
         _dress(a, st, ("V (V)" if st.cv_x == "V" else LAB_E) if not dashed else "",
                lab + (f" ({unit})" if unit else ""), color or INK, nx=n, ny=n)
         if log:
-            a.set_yscale("log")
+            _log(a, "y")
             a.tick_params(axis="y", which="minor", direction="in", width=st.frame_lw * 0.5,
                           length=max(2, st.tick_pt * 0.2), color=INK)
         a.autoscale_view()
@@ -403,18 +540,18 @@ def draw_kinetics(ax, items, st: Style, quantity="dQ", looks=None):
     """Switched charge, polarization or fraction against the write width. items: [(legend text, Kinetics), ...]"""
     _, _, lab, unit = next(q for q in fk.QUANTITIES if q[0] == quantity)
     looks = looks or curve_colors(PALETTES["Default"], len(items))
-    size, n = st.line_lw * 2.6 + 1, 4 if st.label_pt > 14 else 6
-    lo, hi, top = [], [], [0]
-    for (label, r), (color, ls) in zip(items, looks):
+    n, lo, hi, top = 4 if st.label_pt > 14 else 6, [], [], [0]
+    for i, ((label, r), look) in enumerate(zip(items, looks)):
         if quantity not in r.series:
             continue
-        y, bad = r.series[quantity], np.array([p.bad for p in r.pulses])
-        ax.plot(r.width, y, color=color, ls=ls, lw=st.line_lw * 0.7, label=f"_{label}, line")
-        for part, face in ((~bad, color), (bad, "white")):
-            ax.plot(r.width[part], y[part], ls="", marker="o", ms=size, mec=color, mfc=face, mew=st.line_lw * 0.8,
-                    label=label if face == color else f"_{label}, clipped current")
+        y, bad, how = r.series[quantity], np.array([p.bad for p in r.pulses]), st.mark("kin", (*look, {})[2]).plot
+        if how != "scatter":
+            _curve(ax, r.width, y, st, "kin", look, lw=0.7 if how == "both" else 1, only="line", label=label if how == "line" else f"_{label}, line")
+        if how != "line":
+            for part, pair in ((~bad, False), (bad, True)):
+                _curve(ax, r.width[part], y[part], st, "kin", look, i, pair, only="scatter", label=f"_{label}, clipped current" if pair else label)
         lo.append(r.width.min()), hi.append(r.width.max()), top.append(np.max(y))
-    ax.set_xscale("log")
+    _log(ax, "x")
     lab = "$P_{sw}$" if lab == "Psw" else lab
     _dress(ax, st, "Write width (s)", lab + (f" ({unit})" if unit else ""), ny=n)
     decades = np.log10(max(hi, default=1) / min(lo, default=0.1))
@@ -433,11 +570,10 @@ def draw_reads(ax, r, st: Style, view="diff", looks=None):
     looks = looks or curve_colors(PALETTES["Viridis"], len(curves), True)
     k = len(curves)
     named = set(np.unique(np.linspace(0, k - 1, min(k, 6 if second is None else 5)).round().astype(int)))
-    lw = st.line_lw * (0.75 if k > 12 else 1)
-    for i, ((p, x, y), (color, ls)) in enumerate(zip(curves, looks)):
-        ax.plot(x * fx, y * fy, color=color, ls=ls, lw=lw, label=("" if i in named else "_") + ks.show_width(p.width))
+    for i, ((p, x, y), look) in enumerate(zip(curves, looks)):
+        _curve(ax, x * fx, y * fy, st, "time", look, i, lw=0.75 if k > 12 else 1, label=("" if i in named else "_") + ks.show_width(p.width))
     if second is not None:
-        ax.plot(second[0] * fx, second[1] * fy, color=INK, ls=(0, (4, 1.5)), lw=st.line_lw, label="Read 2")
+        _curve(ax, second[0] * fx, second[1] * fy, st, "time", (INK, DASHES), pair=True, label="Read 2")
     n = 4 if st.label_pt > 14 else 6
     ax.margins(x=0, y=0.06)
     _dress(ax, st, f"{nx} ({ux})", f"{ny} ({uy})", nx=n, ny=n)
@@ -476,8 +612,7 @@ def draw_waveform(ax, runs, st: Style, field="V", channel="both", from_zero=Fals
     named = set(np.unique(np.linspace(0, len(lines) - 1, min(len(lines), 6)).round().astype(int)))
     ax.axhline(0, color="#8D95A0", lw=0.8, zorder=1, label="_Zero")
     for i, (t, y, color, ls, label) in enumerate(lines):
-        ax.plot(t * ft, y * fy, color=color, ls=ls, lw=st.line_lw * (1 if len(lines) <= 12 else 0.75),
-                label=label if i in named else f"_{label}")
+        _curve(ax, t * ft, y * fy, st, "time", (color, ls), i, lw=1 if len(lines) <= 12 else 0.75, label=label if i in named else f"_{label}")
     ax.margins(x=0.02, y=0.08)
     n = 4 if st.label_pt > 14 else 6
     _dress(ax, st, f"Time ({ut})", f"{field} ({uy})", nx=n, ny=n)
@@ -490,13 +625,13 @@ def draw_iv(ax, items, st: Style, view="logJ", looks=None):
     _, _, lab, unit, x_is, log = next(v for v in iv.VIEWS if v[0] == view)
     looks = looks or curve_colors(PALETTES["Default"], len(items))
     n, xs, ys = 4 if st.label_pt > 14 else 6, [], []
-    for (label, r), (color, ls) in zip(items, looks):
+    for i, ((label, r), look) in enumerate(zip(items, looks)):
         if (xy := iv.series(r, view)) is None:
             continue
         x, y = xy
         if log:                                      # the current goes through 0 there: a gap instead of a spike to nowhere
             y = np.where(y > 0, y, np.nan)
-        ax.plot(x, y, color=color, ls=ls, lw=st.line_lw, label=label)
+        _curve(ax, x, y, st, "iv", look, i, label=label)
         xs.append(x), ys.append(y[np.isfinite(y)])
     _dress(ax, st, "V (V)" if x_is == "V" else LAB_E, f"{lab} ({unit})", nx=n, ny=n)
     if xs:
@@ -504,7 +639,7 @@ def draw_iv(ax, items, st: Style, view="logJ", looks=None):
         ax.set_xlim(lo - 0.03 * (hi - lo), hi + 0.03 * (hi - lo))
         y = np.concatenate(ys)
         if log and y.size:
-            ax.set_yscale("log")
+            _log(ax, "y")
             lo, hi = max(np.percentile(y, 0.5) / 3, y.max() * 1e-14), y.max() * 5
             ax.set_ylim(lo, hi)
             ax.yaxis.set_major_locator(LogLocator(numticks=max(4, min(n + 2, int(np.log10(hi / lo)) + 2))))
@@ -523,7 +658,7 @@ def iv_figure(items, st: Style, view="logJ", looks=None) -> Figure:
 
 def _short_if(st, text, short):
     """The short form when the text is longer than the axis of a small figure with large letters"""
-    return short if _text_width(text, st.label_pt) > 0.72 * st.height_mm / 25.4 * 72 else text
+    return short if _text_width(text, st.label_pt) > (1 if st.frame else 0.72) * st.height_mm / 25.4 * 72 else text
 
 
 def draw_fit(ax, items, st: Style, view="fit", name=None, looks=None):
@@ -535,11 +670,11 @@ def draw_fit(ax, items, st: Style, view="fit", name=None, looks=None):
         groups = {k: [(c.voltage, f.fwhm if view == "fwhm" else 2 * f.p["w"]) for c in v if (f := c.fit(name))] for k, v in ff.by_sample(items, name).items()}
         groups = {k: v for k, v in groups.items() if v}
         colors = [(st.p_color, "-")] if len(groups) == 1 else curve_colors(PALETTES["Default"], len(groups))
-        for (sample, v), (color, _), m in zip(groups.items(), colors, "osD^vP*X" * 9):
-            ax.plot(*zip(*v), color=color, lw=st.line_lw * 0.7, marker=m, ms=st.line_lw * 2.6 + 1, label=sample)
+        for i, ((sample, v), (color, _)) in enumerate(zip(groups.items(), colors)):
+            _curve(ax, *zip(*v), st, "fwhm", (color, "-"), i, lw=0.7, label=sample)
         top = max((y for v in groups.values() for _, y in v), default=1)
         if view == "fwhm":
-            ax.axhline(ff.FWHM_KAI2, color="#5B6470", ls=(0, (4, 1.5)), lw=st.line_lw * 0.7, zorder=1, label="KAI, n = 2")
+            ax.axhline(ff.FWHM_KAI2, color="#5B6470", ls=DASHES, lw=st.line_lw * 0.7, zorder=1, label="KAI, n = 2")
             top = max(top, ff.FWHM_KAI2)
         volts = [x for v in groups.values() for x, _ in v] or [0]
         pad = 0.12 * np.ptp(volts) or 0.5
@@ -551,19 +686,19 @@ def draw_fit(ax, items, st: Style, view="fit", name=None, looks=None):
         return
     lo, hi = ff.span([c for _, c in items])
     t, top = np.logspace(np.log10(lo), np.log10(hi), 400), [0]
-    for (label, c), (color, _) in zip(items, looks):
+    for i, ((label, c), (color, _, *own)) in enumerate(zip(items, looks)):
         f = c.fit(name) if name else None
         if view == "N":                              # only where the curve fixes the time of the peak
             f = f if f and f.sure else None
         x, y = (c.t, c.y) if view == "fit" else ff.slopes(c.t, c.y) if view == "rate" else ([], [])
         if len(x):
-            ax.plot(x, y, ls="", marker="o", ms=st.line_lw * 1.9 + 1, mec=color, mfc=color if view == "fit" else "white", mew=st.line_lw * 0.5, label=label)
+            _curve(ax, x, y, st, "fit", (color, "-", *own), i, view != "fit", only="scatter", label=label)
             top.append(np.max(y))
         if f:
             y = ff.model(f, t) if view == "fit" else ff.rate(f, t) if view == "rate" else ff.nucleation(f, t) if view == "N" else ff.lorentz(np.log10(t), f.p["z"], f.p["w"])
-            ax.plot(t, y, color=color, ls="-", lw=st.line_lw, zorder=3, label=label if view in ("F", "N") else f"_{label}, {ff.name_of(name)}")
+            _curve(ax, t, y, st, "fit", (color, "-", *own), only="line", zorder=3, label=label if view in ("F", "N") else f"_{label}, {ff.name_of(name)}")
             top.append(np.max(y))
-    ax.set_xscale("log")
+    _log(ax, "x")
     _dress(ax, st, "$t_0$ (s)" if view == "F" else "t (s)", {
         "fit": _short_if(st, "Normalized polarization", "$P$ / $P_{last}$"), "rate": "df/dlog t", "N": _short_if(st, "Nucleation rate", "Nucl. rate")}.get(view, _short_if(st, "Distribution function", "F(log $t_0$)")), ny=n)
     ax.xaxis.set_major_locator(LogLocator(numticks=max(4, min(n + 1, int(np.log10(hi / lo)) + 2))))
@@ -603,12 +738,10 @@ def _single(st, draw):
     fig = Figure(figsize=st.size_in)
     ax = fig.add_axes([0, 0, 1, 1])
     draw(ax)
-    w, h = (v * 72 for v in st.size_in)
-    _place(fig.axes, w, h, st)
+    size = _place(fig, [fig.axes], st)
     if has_legend(ax):
-        box = ax.get_position()
-        legend_inside(fig.axes, box.width * w, box.height * h, st)
-        _place(fig.axes, w, h, st)
+        legend_inside(fig.axes, *size, st)
+        _place(fig, [fig.axes], st)             # the numbers can change when the range grew
     return fig
 
 
@@ -653,7 +786,7 @@ def _train(ax, table, field, names, st, width_s, delay_s):
             ax.text((a + b) / 2 * ft, 0.076, names[i], ha="center", va="center", clip_on=True,
                     transform=ax.get_xaxis_transform(), fontsize=st.tick_pt, fontweight="bold", color=INK)
     ax.axhline(0, color="#8D95A0", lw=0.8, label="_Zero")
-    ax.plot(t * ft, y, color=INK if field == "V" else st.j_color, lw=st.line_lw, label="_Voltage" if field == "V" else "_Current")
+    _curve(ax, t * ft, y, st, "time", (INK if field == "V" else st.j_color, "-"), label="_Voltage" if field == "V" else "_Current")
     n = 4 if st.label_pt > 14 else 6
     _dress(ax, st, f"Time ({ut})", f"{field} ({uy})", nx=n, ny=6)
     _apply(ax, "x", "train_t", ut, st, ft)
@@ -664,8 +797,8 @@ def _pair(ax, table, a, b, order, st, width_s):
     curves = [(x, *pulse_vs_time(table.sets[order.index(x)], "I", width_s)) for x in (a, b)]
     ft, ut = _time_unit(max(t[-1] for _, t, _ in curves))
     fy, uy = _current_unit(np.concatenate([y for *_, y in curves]))
-    for (x, t, y), c, ls in zip(curves, (st.a_color, st.b_color), ("-", (0, (4, 1.5)))):
-        ax.plot(t * ft, y * fy, color=c, ls=ls, lw=st.line_lw, label=x)
+    for i, ((x, t, y), look) in enumerate(zip(curves, ((st.a_color, "-"), (st.b_color, DASHES)))):
+        _curve(ax, t * ft, y * fy, st, "time", look, i, label=x)
     ax.margins(x=0.02, y=0.08)
     ax.autoscale_view()
     ax.legend(frameon=False, fontsize=st.tick_pt, loc="best", handlelength=1.6, borderaxespad=0.3)
@@ -689,7 +822,7 @@ def draw_transient(axes, table, st: Style, order="PUND", pair="PU", width_s=None
         ft, ut = _time_unit(t[-1])
         fy, uy = {"V": (1, "V"), "P": charge_unit(y) if charge else (1, "µC/cm²")}.get(field) or _current_unit(y)
         ax.axhline(0, color="#8D95A0", lw=0.8, label="_Zero")
-        ax.plot(t * ft, y * fy, color=color, lw=st.line_lw, label={"V": "_Voltage", "I": "_Current", "P": "_Charge" if charge else "_Polarization"}[field])
+        _curve(ax, t * ft, y * fy, st, "time", (color, "-"), label={"V": "_Voltage", "I": "_Current", "P": "_Charge" if charge else "_Polarization"}[field])
         ax.margins(x=0.02, y=0.08)
         n = 4 if st.label_pt > 14 else 6
         field = "Q" if field == "P" and charge else field
@@ -701,36 +834,55 @@ def draw_transient(axes, table, st: Style, order="PUND", pair="PU", width_s=None
 def _tick_chars(ax):
     ticks = [v for v in ax.get_yticks() if ax.get_ylim()[0] <= v <= ax.get_ylim()[1]]
     texts = ax.yaxis.get_major_formatter().format_ticks(ticks)
-    return max((3.2 if "$" in t else len(t) for t in texts), default=3)      # "$" = power of ten
+    return max((3.2 if "$" in t else len(t) - t.count(".") / 2 for t in texts), default=3)      # "$" = power of ten. A point is half as wide
 
 
-def _place(axes, w_pt, h_pt, st: Style, top_pt=0.0):
-    """Margins worked out from the text size, so panels line up and nothing is cut off."""
+# Graphs in Origin: room around the frame in mm (left, right, bottom, top). With a frame of 80 x 60 mm this is a page of 4.092 x 3.252 inch
+ROOM = 19.219, 4.718, 18.876, 3.725
+NUMBERS = 4.7           # points from the frame to the numbers in Origin: 1.13 times the length of the ticks, also when they point inwards. Measured in Origin 2024
+
+
+def _margins(axes, st: Style, top_pt=0.0):
+    """Left, right, bottom and top of the frame in points, worked out from the text size, so panels line up and nothing is cut off"""
+    if st.frame:                                          # always the same page. Only long numbers or a second y axis need more
+        left, right, bottom, top = (v / 25.4 * 72 for v in ROOM)
+
+        def side(ax):
+            return max(left, NUMBERS + st.tick_pt * 0.556 * _tick_chars(ax) + 3 + st.label_pt * 0.94 + 3)
+        return side(axes[0]), side(axes[1]) if len(axes) > 1 else right, bottom, top_pt + top
+
     def side(ax):
-        return (st.label_pt * 1.3 + st.tick_pt * (0.56 * _tick_chars(ax) + 0.5) + 6) / w_pt
-    left = side(axes[0])
-    right = side(axes[1]) if len(axes) > 1 else (st.tick_pt * 0.9) / w_pt
-    bottom = (st.label_pt * 1.4 + st.tick_pt * 1.4 + 2) / h_pt
-    top = (top_pt + st.frame_lw + 2) / h_pt
-    for a in axes:
-        a.set_position([left, bottom, max(0.05, 1 - left - right), max(0.05, 1 - bottom - top)])
+        return st.label_pt * 1.3 + st.tick_pt * (0.56 * _tick_chars(ax) + 0.5) + 6
+    return (side(axes[0]), side(axes[1]) if len(axes) > 1 else st.tick_pt * 0.9, st.label_pt * 1.4 + st.tick_pt * 1.4 + 2,
+            top_pt + st.frame_lw + 2)
 
 
-def loop_figure(r, st: Style, show="both") -> Figure:
+def _place(fig, panels, st: Style, cols=1, top_pt=0.0):
+    """Gives the figure its size and every frame its place. panels: the axes of every panel. Returns the size of a frame in points"""
+    w, h = (v * 72 for v in st.size_in)
+    m = [_margins(axes, st, top_pt) for axes in panels]
+    pw = w + max(a + b for a, b, _, _ in m) if st.frame else w                   # one panel
+    ph = h + max(c + d for _, _, c, d in m) if st.frame else h + top_pt
+    fig.set_size_inches(pw * cols / 72, ph * -(-len(panels) // cols) / 72)
+    for axes, (left, right, bottom, top) in zip(panels, m):
+        size = (w, h) if st.frame else (max(0.05 * pw, pw - left - right), max(0.05 * ph, ph - bottom - top))
+        for a in axes:
+            a.set_position([left / pw, (bottom if not st.frame else ph - top - h) / ph, size[0] / pw, size[1] / ph])
+    return size
+
+
+def loop_figure(r, st: Style, show="both", own=None) -> Figure:
     fig = Figure(figsize=st.size_in)
-    draw_loop(fig.add_axes([0, 0, 1, 1]), r, st, show)
-    _place(fig.axes, st.width_mm / 25.4 * 72, st.height_mm / 25.4 * 72, st)
+    draw_loop(fig.add_axes([0, 0, 1, 1]), r, st, show, own)
+    _place(fig, [fig.axes], st)
     return fig
 
 
 def overlay_figure(items, st: Style, quantity="P", looks=None) -> Figure:
     fig = Figure(figsize=st.size_in)
     draw_overlay(fig.add_axes([0, 0, 1, 1]), items, st, quantity, looks)
-    w, h = (v * 72 for v in st.size_in)
-    _place(fig.axes, w, h, st)
-    box = fig.axes[0].get_position()
-    legend_inside(fig.axes, box.width * w, box.height * h, st)
-    _place(fig.axes, w, h, st)          # tick labels can change when the range grew
+    legend_inside(fig.axes, *_place(fig, [fig.axes], st), st)
+    _place(fig, [fig.axes], st)
     return fig
 
 
@@ -741,16 +893,15 @@ def transient_figure(table, st: Style, **kw) -> Figure:
     subs = fig.subfigures(1, 3)
     axes = [f.add_axes([0, 0, 1, 1]) for f in subs]
     draw_transient(axes, table, st, **kw)
-    for a in axes:
-        _place([a], w * 72, h * 72, st)
+    _place(fig, [[a] for a in axes], st, 3)
     return fig
 
 
-def draw_any(ax, kind, r, st: Style, show="P"):
+def draw_any(ax, kind, r, st: Style, show="P", own=None):
     """One file as a small plot, for the tab All. kind: see fe_core.Measurement"""
-    one, look = [("", r)], [(st.p_color, "-")]
+    one, look = [("", r)], [(st.p_color, "-", own or {})]
     if kind in ("PUND", "DHM"):
-        draw_loop(ax, r, st, show)
+        draw_loop(ax, r, st, show, own)
     elif kind == "FM":
         draw_endurance(ax, one, st, next((k for k, *_ in ENDURANCE if r.has(k)), "Pr"), look)
     elif kind == "CV":
@@ -764,23 +915,24 @@ def draw_any(ax, kind, r, st: Style, show="P"):
 
 
 def grid_figure(items, st: Style, show="P") -> Figure:
-    """Up to three panels per row; every panel has the requested size. items: [(title, kind, result), ...]"""
+    """Up to three panels per row; every panel has the requested size. items: [(title, kind, result, own settings), ...]"""
     n = len(items)
     cols = min(3, n)
     rows = -(-n // cols)
     w, h = st.size_in
     title_h = 0.22
     fig = Figure(figsize=(w * cols, (h + title_h) * rows))
-    subs = fig.subfigures(rows, cols, squeeze=False)
+    subs, panels = fig.subfigures(rows, cols, squeeze=False), []
     for k in range(rows * cols):
         sf = subs[k // cols][k % cols]
         if k >= n:
             continue
-        label, kind, r = items[k]
+        label, kind, r, *own = items[k]
         sf.text(0.5, 1 - 0.02, shorten(label, int(w * 72 / 5.2)), ha="center", va="top", fontsize=9, color=INK)
         ax = sf.add_axes([0, 0, 1, 1])
-        draw_any(ax, kind, r, st, show)
-        _place(sf.axes, w * 72, (h + title_h) * 72, st, title_h * 72)
+        draw_any(ax, kind, r, st, show, *own)
+        panels.append(sf.axes)
+    _place(fig, panels, st, cols, title_h * 72)
     return fig
 
 

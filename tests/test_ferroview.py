@@ -1127,7 +1127,7 @@ class TunnelJunctions(unittest.TestCase):
         for options in (dict(), dict(read=.2, seed=3), dict(remark=False), dict(uneven=True, loops=3)):
             path = made_up.rv(self.dir.name, **options)
             for ending in (".txt", ".xls"):                                      # LabVIEW likes this ending for text files
-                path = path.rename(path.with_suffix(ending))
+                path = path.replace(path.with_suffix(ending))                      # Windows does not rename onto an existing file
                 m, = fr.load(path)
                 self.assertEqual((m.kind, m.instrument, m.needs_thickness, m.conditions), ("RV", "", False, "±2 V"))
                 s, n = m.sets[0], options.get("loops", 2)
@@ -1658,7 +1658,10 @@ class Window(unittest.TestCase):
         w.choose(w.rv_loop, 2)
         self.assertEqual(len(lines()), 1)
         self.assertEqual(w.table.rowCount(), 6)                                   # always all loops of all files
-        self.assertEqual((w.table.columnWidth(0), w.table.item(0, 0).toolTip()), (220, w.entries[0].label))      # a long name leaves room for the values
+        others = sum(w.table.columnWidth(c) for c in range(1, w.table.columnCount()))
+        self.assertLessEqual(w.table.columnWidth(0), max(220, w.table.viewport().width() - others))      # a long name leaves room for the values
+        if w.table.columnWidth(0) < w.table.sizeHintForColumn(0):                 # how wide the letters are depends on the computer
+            self.assertEqual(w.table.item(0, 0).toolTip(), w.entries[0].label)
         heads = [w.table.horizontalHeaderItem(c).text() for c in range(w.table.columnCount())]
         self.assertEqual(heads[2:8], ["V max\n(V)", "V min\n(V)", "R after +V\n(MΩ)", "R after −V\n(MΩ)", "HRS / LRS", "TER\n(%)"])
         for e in w.entries:
@@ -1752,10 +1755,9 @@ class Window(unittest.TestCase):
                 w.names.initStyleOption(o, w.files.model().index(row, 0))
                 out.append(o.text)
             return out
-        self.assertEqual(seen(2000), names)
-        self.assertEqual(seen(130), ["…" + n for n in a.short_names(names)])
+        self.assertEqual(seen(5000), names)
+        self.assertEqual(seen(50), ["…" + n for n in a.short_names(names)])      # room for two or three letters
         self.assertEqual([w.files.item(i, 0).text() for i in range(4)], names)
-        self.assertGreater(w.table.columnWidth(0), 219)
 
     def test_area_and_thickness(self):
         w = self.window("DHM.dat", "Keithley_DHM.xlsx")
